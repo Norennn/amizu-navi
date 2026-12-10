@@ -16,7 +16,32 @@ window.Vision = (() => {
     let sB = 0, wB = 0, best = 0, t = 128; const tot = L.length;
     for (let i = 0; i < 256; i++) { wB += h[i]; if (!wB) continue; const wF = tot - wB; if (!wF) break; sB += i * h[i];
       const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; t = i; } }
-    return t;
+    // 濃い側は「t 以下」。呼び出し側は「< しきい値」で比べるので +1 する（2色だけの画像で線を取りこぼさない）
+    return t + 1;
+  }
+
+  /* ---- 傾きの補正（スキャンが少し傾いているとき） ---- */
+  function skewAngle(src) {
+    const { c } = scaled(src, 1000), W = c.width, H = c.height;
+    const L = lumOf(c.getContext('2d').getImageData(0, 0, W, H).data), t = Math.min(otsu(L), 200);
+    const xs = [], ys = []; let step = 1, n = 0; for (let i = 0; i < L.length; i++) if (L[i] < t) n++;
+    if (n < 200) return 0; if (n > 150000) step = Math.ceil(n / 150000);
+    let k = 0; for (let i = 0; i < L.length; i++) if (L[i] < t && (k++ % step) === 0) { xs.push(i % W); ys.push((i / W) | 0); }
+    const score = deg => { const tn = Math.tan(deg * Math.PI / 180), off = W, h = new Float64Array(H + 2 * W + 2); let s = 0;
+      for (let i = 0; i < xs.length; i++) h[Math.round(ys[i] - xs[i] * tn) + off]++;
+      for (const v of h) s += v * v; return s; };
+    let best = 0, bs = score(0);
+    for (let a = -4; a <= 4.001; a += 0.1) { const v = score(a); if (v > bs * 1.0001) { bs = v; best = a; } }
+    const b0 = best; for (let a = b0 - 0.1; a <= b0 + 0.1; a += 0.02) { const v = score(a); if (v > bs) { bs = v; best = a; } }
+    return Math.abs(best) < 0.12 ? 0 : best;
+  }
+  /* 傾いていれば回した画像を返す（傾きがなければそのまま） */
+  function deskew(src) {
+    const a = skewAngle(src); if (!a) return src;
+    const c = canvasOf(src.width, src.height), x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.translate(c.width / 2, c.height / 2); x.rotate(-a * Math.PI / 180); x.drawImage(src, -src.width / 2, -src.height / 2);
+    c.skew = a; return c;
   }
 
   /* ---- マス目の自動検出 ---- */
@@ -30,10 +55,15 @@ window.Vision = (() => {
         if (cs < 0 || j - last > gap + 1) { cs = j; }
         last = j; if (last - cs > be - bs) { bs = cs; be = last; }
       }
-      if (be - bs + 1 >= Math.max(30, 0.1 * M)) out.push({ i, s: bs, e: be });
+      if (be - bs + 1 >= Math.max(30, 0.1 * M)) {
+        // 罫線は途切れずに続く。破線のように並んだ記号（裏目の「—」の列など）は除く
+        let on = 0; for (let j = bs; j <= be; j++) on += horiz ? bin[i * W + j] : bin[j * W + i];
+        out.push({ i, s: bs, e: be, cov: on / (be - bs + 1) });
+      }
     }
     const merged = [];
     for (const r of out) {
+      if (r.cov < 0.8) continue;
       const m = merged[merged.length - 1];
       if (m && r.i - m.last <= 2 && Math.abs(r.s - m.s) < 0.04 * M && Math.abs(r.e - m.e) < 0.04 * M) { m.sum += r.i; m.n++; m.last = r.i; m.s = Math.min(m.s, r.s); m.e = Math.max(m.e, r.e); }
       else merged.push({ sum: r.i, n: 1, last: r.i, s: r.s, e: r.e });
@@ -49,7 +79,9 @@ window.Vision = (() => {
     const diffs = []; for (let i = 1; i < pos.length; i++) if (pos[i] - pos[i - 1] > 3) diffs.push(pos[i] - pos[i - 1]);
     if (!diffs.length) return null;
     const sd = diffs.slice().sort((a, b) => a - b), q = sd[Math.floor(sd.length * 0.25)];
-    const small = sd.filter(d => d < q * 1.5), base = small[Math.floor(small.length / 2)];
+    const small = sd.filter(d => d < q * 1.5), med = small[Math.floor(small.length / 2)];
+    // 線の位置は画素単位で丸められるので、間隔は中央値ではなく近いものの平均にする（13と14が交互など）
+    const near1 = small.filter(d => Math.abs(d - med) <= Math.max(1.5, med * 0.12)), base = near1.reduce((a, b) => a + b, 0) / near1.length;
     if (base < 4) return null;
     const ss = best.map(l => l.s).sort((a, b) => a - b), ee = best.map(l => l.e).sort((a, b) => a - b);
     const s0 = ss[ss.length >> 1], e0 = ee[ee.length >> 1];
@@ -218,8 +250,27 @@ window.Vision = (() => {
     for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += L[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; } }
     const area = (ax, ay, bx, by) => { ax = Math.max(0, Math.min(w - 1, ax)); bx = Math.max(ax + 1, Math.min(w, bx)); ay = Math.max(0, Math.min(h - 1, ay)); by = Math.max(ay + 1, Math.min(h, by));
       return (I[by * (w + 1) + bx] - I[ay * (w + 1) + bx] - I[by * (w + 1) + ax] + I[ay * (w + 1) + ax]) / ((bx - ax) * (by - ay)); };
+    // 図全体での紙とインクの濃さの差。かすれやごみを記号と見なさないための目安
+    const hs = Array.from(L.filter((_, i) => (i % 7) === 0)).sort((a, b) => a - b), inkL = hs[Math.floor(hs.length * 0.01)];
     const tD = Math.min(otsu(L), 180), dk = (x, y) => x >= 0 && y >= 0 && x < w && y < h && L[y * w + x] < tD;
     const cw = (g.x1 - g.x0) / g.cols, chh = (g.y1 - g.y0) / g.rows, ox = g.x0 - x0, oy = g.y0 - y0, out = [];
+    // マスの地の色（中央付近の画素の中央値）。編み込み模様や、グレーの「目がない」マスを見分ける
+    const fills = [], flat = [];
+    for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) {
+      const R = [], G = [], B = [];
+      for (let j = 0; j < 6; j++) for (let i = 0; i < 6; i++) {
+        const x = Math.round(ox + (c + 0.22 + i * 0.112) * cw), y = Math.round(oy + (r + 0.22 + j * 0.112) * chh);
+        if (x < 0 || y < 0 || x >= w || y >= h) continue; const k = (y * w + x) * 4; R.push(d[k]); G.push(d[k + 1]); B.push(d[k + 2]);
+      }
+      const md = a => { a.sort((u, v) => u - v); return a[a.length >> 1] || 255; };
+      // 記号のインクを除くため、明るい方の半分の中央値にする
+      const lum = R.map((_, k) => R[k] * 0.3 + G[k] * 0.59 + B[k] * 0.11), ord = lum.map((v, k) => k).sort((a, b) => lum[b] - lum[a]).slice(0, Math.max(1, Math.ceil(lum.length * 0.6)));
+      fills.push([md(ord.map(k => R[k])), md(ord.map(k => G[k])), md(ord.map(k => B[k]))]);
+      // 一様に塗られたマスか（線がたくさん描かれたマスは、色の判定に使わない）
+      const lv = lum.slice().sort((a, b) => a - b), q1 = lv[Math.floor(lv.length * 0.15)], q9 = lv[Math.floor(lv.length * 0.9)];
+      flat.push(q9 - q1 < 40);
+    }
+    const pal = palette(fills, g.cols, flat);
     // 小さな白黒画像にする（周りの明るさを基準に、濃いところを記号とみなす）
     function sample(sx, sy, ex, ey, W2, H2) {
       const buf = new Float32Array(W2 * H2), bw = (ex - sx) / W2, bh = (ey - sy) / H2;
@@ -227,8 +278,9 @@ window.Vision = (() => {
         const ax = Math.floor(sx + i * bw), ay = Math.floor(sy + j * bh);
         buf[j * W2 + i] = area(ax, ay, Math.max(ax + 1, Math.floor(sx + (i + 1) * bw)), Math.max(ay + 1, Math.floor(sy + (j + 1) * bh)));
       }
-      const sorted = Array.from(buf).sort((a, b) => a - b), bg = sorted[Math.floor(buf.length * 0.85)];
-      const thr = bg - Math.max(40, 0.35 * bg), bits = new Uint8Array(W2 * H2);
+      const sorted = Array.from(buf).sort((a, b) => a - b), bg = sorted[Math.floor(buf.length * 0.85)], mn = sorted[Math.floor(buf.length * 0.02)];
+      // 濃さの差に合わせる：薄い・ぼやけた記号（低い解像度の写真など）も拾い、紙のざらつきは拾わない
+      const con = bg - mn, thr = con < Math.max(14, (bg - inkL) * 0.3) ? -1 : bg - Math.min(Math.max(40, 0.35 * bg), Math.max(20, 0.45 * con)), bits = new Uint8Array(W2 * H2);
       for (let k = 0; k < buf.length; k++) if (buf[k] < thr) bits[k] = 1;
       return bits;
     }
@@ -245,7 +297,7 @@ window.Vision = (() => {
         if (cs >= N * 0.8) for (let i = 0; i < N; i++) bits[i * N + j] = 0;
       }
       let cnt = 0, mx = 0, my = 0; for (let k = 0; k < N * N; k++) if (bits[k]) { cnt++; mx += k % N; my += (k / N) | 0; }
-      const blank = cnt < N * N * 0.02;
+      let blank = cnt < N * N * 0.02;
       let nocell = false, al = bits;
       if (blank) {
         const xa = ox + (c + 0.2) * cw, xb = ox + (c + 0.8) * cw;
@@ -255,17 +307,38 @@ window.Vision = (() => {
         const dx = clampI(Math.round((N - 1) / 2 - mx / cnt), -4, 4), dy = clampI(Math.round((N - 1) / 2 - my / cnt), -4, 4);
         if (dx || dy) { al = new Uint8Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (bits[y * N + x]) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < N && ny < N) al[ny * N + nx] = 1; } cnt = 0; for (const b of al) cnt += b; }
       }
-      out.push({ bits: al, dil: dilate(al), cnt, blank, nocell });
+      const fi = r * g.cols + c, fc = pal.cls[fi];
+      if (pal.gray === fc && flat[fi]) { blank = true; nocell = true; }
+      out.push(Object.assign(normStroke(al), { raw: al, rawCnt: cnt, blank: blank || false, nocell, fc, fill: fills[fi] }));
     }
+    // 編み込み模様かどうか：薄い色で塗られ、記号も描かれているマスは「繰り返し範囲の色付け」などの強調。
+    // 色のマスがごく少ないとき（一部だけ色付け）も編み込みとはみなさない
+    if (pal.colorwork) {
+      const K = pal.colors.length, cnt = new Array(K).fill(0), ink = new Array(K).fill(0);
+      out.forEach(f => { cnt[f.fc]++; if (!f.blank) ink[f.fc]++; });
+      const bgK = cnt.indexOf(Math.max(...cnt)), lumC = c => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+      let colored = 0; const hi = new Set();
+      for (let k = 0; k < K; k++) { if (k === bgK) continue; if (lumC(pal.colors[k]) > 175 && ink[k] > cnt[k] * 0.3) hi.add(k); else colored += cnt[k]; }
+      if (colored < out.length * 0.08) pal.colorwork = false;
+      else for (const f of out) if (hi.has(f.fc)) f.fc = bgK;
+    }
+    if (!pal.colorwork) for (const f of out) f.fc = 0;
+    out.palette = pal.colors; out.colorwork = pal.colorwork; out.grayFc = pal.gray;
     // 複数のマスにまたがる記号（交差編み・ノットなど）：線がマスの境目をまたいでいるか
-    const through = (xa, xb, y) => { for (let x = xa; x <= xb; x++) { let ok = false; for (let dy = -2; dy <= 2; dy++) if (dk(x, y + dy)) { ok = true; break; } if (!ok) return false; } return true; };
+    let tLoc = tD;
+    const dkL = (x, y) => x >= 0 && y >= 0 && x < w && y < h && L[y * w + x] < tLoc;
+    const through = (xa, xb, y) => { for (let x = xa; x <= xb; x++) { let ok = false; for (let dy = -2; dy <= 2; dy++) if (dkL(x, y + dy)) { ok = true; break; } if (!ok) return false; } return true; };
+    const fl = i => { const f = fills[i]; return f[0] * 0.3 + f[1] * 0.59 + f[2] * 0.11; };
     out.cols = g.cols; out.spans = [];
     for (let r = 0; r < g.rows; r++) {
       const conn = [];
       for (let c = 0; c < g.cols - 1; c++) {
-        const xb = ox + (c + 1) * cw, la = Math.round(xb - 0.15 * cw), lb = Math.round(xb - 0.05 * cw), ra = Math.round(xb + 0.05 * cw), rb = Math.round(xb + 0.15 * cw);
+        const ia = r * g.cols + c, ib = ia + 1;
+        if (out[ia].nocell || out[ib].nocell) { conn.push(false); continue; }
+        tLoc = Math.min(tD, Math.min(fl(ia), fl(ib)) - 45);
+        const xb = ox + (c + 1) * cw, gap = Math.max(0.05 * cw, 2), la = Math.round(xb - Math.max(0.15 * cw, gap + 2)), lb = Math.round(xb - gap), ra = Math.round(xb + gap), rb = Math.round(xb + Math.max(0.15 * cw, gap + 2));
         let ok = false;
-        for (let y = Math.round(oy + (r + 0.16) * chh); y <= oy + (r + 0.84) * chh && !ok; y++) ok = through(la, lb, y) && through(ra, rb, y);
+        const my = Math.max(0.16 * chh, 5); for (let y = Math.round(oy + r * chh + my); y <= oy + (r + 1) * chh - my && !ok; y++) ok = through(la, lb, y) && through(ra, rb, y);
         conn.push(ok);
       }
       for (let c = 0; c < g.cols;) {
@@ -283,6 +356,69 @@ window.Vision = (() => {
       }
     }
     return out;
+  }
+  /* 地の色をまとめる。ほぼ1色なら編み込みではない。白と灰色だけなら、灰色は「目がない」マス */
+  function palette(fills, cols, flat) {
+    const cls = new Int32Array(fills.length), cen = [];
+    const dd = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    fills.forEach((f, i) => {
+      if (flat && !flat[i]) { cls[i] = -1; return; }
+      let best = -1, bd = 48; cen.forEach((c, k) => { const x = dd(f, c.m); if (x < bd) { bd = x; best = k; } });
+      if (best < 0) { best = cen.length; cen.push({ m: f.slice(), s: [0, 0, 0], n: 0 }); }
+      const c = cen[best]; c.n++; for (let j = 0; j < 3; j++) { c.s[j] += f[j]; c.m[j] = c.s[j] / c.n; } cls[i] = best;
+    });
+    const n = fills.length, min = Math.max(2, n * 0.004);
+    // ごく少ない色は、近い色に入れる（にじみ・線の写り込み）
+    const keep = cen.map((c, k) => c.n >= min ? k : -1).filter(k => k >= 0);
+    if (!keep.length) return { cls: new Int32Array(n), colors: [[255, 255, 255]], colorwork: false, gray: -1 };
+    const map = new Map(); keep.forEach((k, j) => map.set(k, j));
+    for (let i = 0; i < n; i++) { if (cls[i] >= 0 && map.has(cls[i])) { cls[i] = map.get(cls[i]); continue; } let best = 0, bd = 1e9; keep.forEach((k, j) => { const x = dd(fills[i], cen[k].m); if (x < bd) { bd = x; best = j; } }); cls[i] = best; }
+    // 隣り合うマスで色がなだらかにしか変わらない2色は、照明のむらなので1色にまとめる
+    let K = keep.length; const par = Array.from({ length: K }, (_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+    const lumF = f => f[0] * 0.3 + f[1] * 0.59 + f[2] * 0.11, pairs = new Map();
+    for (let i = 0; i < n; i++) for (const j of [i + 1, i + cols]) {
+      if (j >= n || (j === i + 1 && (i + 1) % cols === 0) || cls[i] === cls[j]) continue;
+      const a = Math.min(cls[i], cls[j]), b = Math.max(cls[i], cls[j]), key = a * 1000 + b;
+      if (!pairs.has(key)) pairs.set(key, []); pairs.get(key).push(Math.hypot(fills[i][0] - fills[j][0], fills[i][1] - fills[j][1], fills[i][2] - fills[j][2]));
+    }
+    for (const [key, l] of pairs) { l.sort((u, v) => u - v); if (l[l.length >> 1] < 22) par[find(key % 1000)] = find(Math.floor(key / 1000)); }
+    const roots = [...new Set(keep.map((_, j) => find(j)))], rmap = new Map(roots.map((r, j) => [r, j]));
+    for (let i = 0; i < n; i++) cls[i] = rmap.get(find(cls[i]));
+    const sums = roots.map(() => [0, 0, 0, 0]); for (let i = 0; i < n; i++) { const q = sums[cls[i]]; q[0] += fills[i][0]; q[1] += fills[i][1]; q[2] += fills[i][2]; q[3]++; }
+    const colors = sums.map(q => [0, 1, 2].map(j => Math.round(q[j] / q[3])));
+    const lum = c => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, sat = c => Math.max(...c) - Math.min(...c);
+    const white = c => lum(c) > 200 && sat(c) < 40, grayish = c => lum(c) >= 60 && lum(c) <= 215 && sat(c) < 30;
+    let gray = -1;
+    if (colors.length === 2) { const w = colors.findIndex(white), gr = colors.findIndex(grayish); if (w >= 0 && gr >= 0 && w !== gr) gray = gr; }
+    const colorwork = colors.length >= 2 && gray < 0;
+    return { cls, colors, colorwork, gray };
+  }
+  /* 線の太さをそろえる（細くしてから決まった太さに）。出版社ごとの線の太さの違いを吸収する */
+  function thin(b) {
+    const W2 = N, a = Uint8Array.from(b); let changed = true;
+    const P = (x, y) => (x < 0 || y < 0 || x >= W2 || y >= W2) ? 0 : a[y * W2 + x];
+    while (changed) {
+      changed = false;
+      for (let step = 0; step < 2; step++) {
+        const del = [];
+        for (let y = 0; y < W2; y++) for (let x = 0; x < W2; x++) {
+          if (!a[y * W2 + x]) continue;
+          const p2 = P(x, y - 1), p3 = P(x + 1, y - 1), p4 = P(x + 1, y), p5 = P(x + 1, y + 1), p6 = P(x, y + 1), p7 = P(x - 1, y + 1), p8 = P(x - 1, y), p9 = P(x - 1, y - 1);
+          const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9; if (B < 2 || B > 6) continue;
+          const seq = [p2, p3, p4, p5, p6, p7, p8, p9, p2]; let A = 0; for (let k = 0; k < 8; k++) if (!seq[k] && seq[k + 1]) A++;
+          if (A !== 1) continue;
+          if (step === 0 ? (p2 * p4 * p6 || p4 * p6 * p8) : (p2 * p4 * p8 || p2 * p6 * p8)) continue;
+          del.push(y * W2 + x);
+        }
+        for (const k of del) a[k] = 0; if (del.length) changed = true;
+      }
+    }
+    return a;
+  }
+  function normStroke(b) {
+    let n = 0; for (const v of b) n += v; if (!n) return { bits: b, dil: dilate(b), cnt: 0 };
+    const t = thin(b); let cnt = 0; for (const v of t) cnt += v;
+    return { bits: t, dil: dilate(t), cnt };
   }
   function dilateWH(b, W2, H2) {
     const o = new Uint8Array(W2 * H2);
@@ -311,6 +447,8 @@ window.Vision = (() => {
   // 似ていても、左右反転した方がずっとよく合うなら別の記号（左上と右上など）
   function near(f, rep, thr) {
     if (Math.max(f.cnt, rep.cnt) > 1.8 * Math.min(f.cnt, rep.cnt) + 4) return 1e9;
+    // 塗りつぶした丸（伏せ目）と小さな点（英語の裏目）など、元の大きさがはっきり違うものは別
+    if (f.rawCnt != null && rep.rawCnt != null && Math.max(f.rawCnt, rep.rawCnt) > 2.2 * Math.min(f.rawCnt, rep.rawCnt) + 6) return 1e9;
     const dd = dist2(f, rep); if (dd >= thr) return 1e9;
     if (dd > 0.015 && dist2(f, mirror(rep)) < dd * 0.5) return 1e9;
     return dd;
@@ -318,13 +456,13 @@ window.Vision = (() => {
   /* 似た記号をまとめる。戻り値：assign[マス] = まとまり番号、groups[] */
   function cluster(feats, thr) {
     const n = feats.length, assign = new Int32Array(n).fill(-1), reps = [];
-    let blankG = -1, noG = -1;
+    const blankG = new Map(); let noG = -1; const cw = !!feats.colorwork, fcOf = f => cw ? (f.fc || 0) : 0;
     for (let i = 0; i < n; i++) {
       const f = feats[i]; if (f.inSpan) continue;
       if (f.blank && f.nocell) { if (noG < 0) { noG = reps.length; reps.push({ blank: true }); } assign[i] = noG; continue; }
-      if (f.blank) { if (blankG < 0) { blankG = reps.length; reps.push({ blank: true }); } assign[i] = blankG; continue; }
+      if (f.blank) { const k = fcOf(f); if (!blankG.has(k)) { blankG.set(k, reps.length); reps.push({ blank: true }); } assign[i] = blankG.get(k); continue; }
       let best = -1, bd = 1e9;
-      for (let g = 0; g < reps.length; g++) { if (reps[g].blank || reps[g].span) continue; const dd = near(f, reps[g].f, thr); if (dd < bd) { bd = dd; best = g; } }
+      for (let g = 0; g < reps.length; g++) { if (reps[g].blank || reps[g].span || fcOf(reps[g].f) !== fcOf(f)) continue; const dd = near(f, reps[g].f, thr); if (dd < bd) { bd = dd; best = g; } }
       if (best >= 0 && bd < thr) assign[i] = best; else { assign[i] = reps.length; reps.push({ f }); }
     }
     for (const s of feats.spans) {
@@ -339,7 +477,7 @@ window.Vision = (() => {
     for (let i = 0; i < n; i++) {
       if (feats[i].blank || feats[i].inSpan) continue;
       let best = assign[i], bd = 1e9;
-      gs.forEach((G, g) => { if (!G || G.blank || G.span || !G.count) return; const dd = near(feats[i], G.p, thr * 1.2); if (dd < bd) { bd = dd; best = g; } });
+      gs.forEach((G, g) => { if (!G || G.blank || G.span || !G.count || (cw && G.fc !== fcOf(feats[i]))) return; const dd = near(feats[i], G.p, thr * 1.2); if (dd < bd) { bd = dd; best = g; } });
       if (bd < thr * 1.2) assign[i] = best;
     }
     gs = build(feats, Array.from(assign));
@@ -361,7 +499,10 @@ window.Vision = (() => {
         return { count: l.length, cells: m.length, span: l[0].len, rep: l[0].i0, p: protoF(l.map(s => s.f)) };
       }
       const singles = m.filter(i => !feats[i].inSpan), f0 = feats[singles[0] ?? m[0]];
-      return { count: singles.length, cells: singles.length, blank: f0.blank, nocell: f0.blank && f0.nocell, rep: singles[0] ?? m[0], p: f0.blank ? null : protoF(singles.map(i => feats[i])) };
+      const col = feats.colorwork && feats.palette ? feats.palette[f0.fc || 0] : null;
+      let p = null;
+      if (!f0.blank) { const l = singles.map(i => feats[i]); p = protoF(l); if (l[0].raw) { const rp = protoF(l.map(f => ({ bits: f.raw }))); p.raw = rp.bits; p.rawCnt = rp.cnt; } }
+      return { count: singles.length, cells: singles.length, blank: f0.blank, nocell: f0.blank && f0.nocell, rep: singles[0] ?? m[0], p, fc: feats.colorwork ? (f0.fc || 0) : 0, color: col };
     });
   }
   /* 保存済みの割り当てから、まとまりの代表を作り直す */
@@ -413,6 +554,8 @@ window.Vision = (() => {
     }
     return { bits: o, dil: dilate(o), cnt };
   }
+  // 名前の推測用：大きさをそろえ、線の太さを3画素にそろえる
+  const normT = b => { const q = norm(b); if (!q.cnt) return q; const t = dilate(thin(q.bits)); let cnt = 0; for (const v of t) cnt += v; return { bits: t, dil: dilate(t), cnt }; };
   let tpl = null;
   async function templates() {
     if (tpl) return tpl;
@@ -445,9 +588,19 @@ window.Vision = (() => {
         let s = 0; for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 4; xx++) s += D[((j * 4 + yy) * c.width + i * 4 + xx) * 4];
         bits[j * N + i] = s / 16 < 140 ? 1 : 0;
       }
-      res[d.k] = norm(bits);
+      res[d.k] = Object.assign(normT(bits), { rawN: norm(bits) });
     }
-    res.spanT = spanT; tpl = res; return res;
+    // 英語式の形
+    const en = {};
+    for (const k of Object.keys(SYM.EN || {})) {
+      const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SYM.svgEN(k, '#000', 9));
+      try { await img.decode(); } catch (e) { continue; }
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      const D = x.getImageData(0, 0, c.width, c.height).data, bits = new Uint8Array(N * N);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { let s = 0; for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 4; xx++) s += D[((j * 4 + yy) * c.width + i * 4 + xx) * 4]; bits[j * N + i] = s / 16 < 140 ? 1 : 0; }
+      en[k] = Object.assign(normT(bits), { rawN: norm(bits) });
+    }
+    res.en = en; res.spanT = spanT; tpl = res; return res;
   }
   // ●のような塗りつぶした丸か（中が詰まっていて、縦横がほぼ同じ）
   const FILLED = new Set(['kbob', 'bo', 'bop', 'slst', 'bob']);
@@ -459,7 +612,7 @@ window.Vision = (() => {
     let core = 0; for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) core += bits[y * N + x] || 0;
     return ar > 0.7 && ar < 1.43 && n / (bw * bh) > 0.6 && core >= 8;
   }
-  function guess(group, craft, T) {
+  function guess(group, craft, T, style) {
     if (group.nocell) return ['none', 'same', 'kb'];
     if (group.blank) return craft === 'knit' ? ['kb', 'pb', 'none'] : ['cblank', 'none', 'same'];
     if (group.span) {
@@ -483,8 +636,19 @@ window.Vision = (() => {
       else if (group.crossSide) { const sd = group.crossSide, isX = k => SYM.D[k] && !SYM.D[k].dec && k !== 'knot'; order = [...cab.filter(k => isX(k) && k.endsWith(sd)), ...cab.filter(k => !(isX(k) && k.endsWith(sd)))]; }
       return [...order, 'cable', 'same', ...dec.map(x => x[1])].slice(0, Math.max(3, order.length));
     }
-    const p = norm(group.p.bits), sc = [], solid = solidRound(p.bits);
-    for (const d of SYM.list(craft)) { if (!T[d.k] || d.span || d.k === 'same' || d.k === 'care' || d.k === 'cable') continue; const t = T[d.k]; let dd = dist2(p, t); if (dd > 0.05 && dist2(p, mirror(t)) < dd * 0.5) dd += 0.5; if (FILLED.has(d.k) && !solid) dd += 0.5; sc.push([dd, d.k]); }
+    const solid = solidRound(group.p.raw || group.p.bits), sc = [];
+    // 塗りつぶした記号は細くすると形がなくなるので、元の形のまま比べる
+    const p = solid ? norm(group.p.raw || group.p.bits) : normT(group.p.raw || group.p.bits);
+    const en = style === 'en' && T.en ? T.en : null, rawFrac = (group.p.rawCnt || 0) / (N * N);
+    const score = (t, k) => { t = solid && t.rawN ? t.rawN : t; let dd = dist2(p, t); if (dd > 0.05 && dist2(p, mirror(t)) < dd * 0.5) dd += 0.5; if (FILLED.has(k) && !solid) dd += 0.5; return dd; };
+    for (const d of SYM.list(craft)) {
+      if (!T[d.k] || d.span || d.k === 'same' || d.k === 'care' || d.k === 'cable') continue;
+      let dd = score(T[d.k], d.k);
+      if (en && en[d.k]) { let de = score(en[d.k], d.k === 'p' ? 'bo' : d.k); if (d.k === 'p' && solid) de = rawFrac < 0.12 ? de - 0.3 : de + 0.3; dd = Math.min(dd, de); }
+      // 英語式では、小さな黒い点は裏目。大きな丸は伏せ目や玉編み
+      if (en && solid && rawFrac < 0.12 && d.k !== 'p') dd += 0.2;
+      sc.push([dd, d.k]);
+    }
     sc.sort((a, b) => a[0] - b[0]);
     return sc.slice(0, 3).map(s => s[1]);
   }
@@ -493,5 +657,5 @@ window.Vision = (() => {
     return a.blank || b.blank ? (a.blank && b.blank ? 0 : 1) : dist2(a.p, b.p);
   }
 
-  return { crossTop, detectGrid, findCorners, warp, enhance, cellFeatures, cluster, regroup, consistent, templates, guess, groupDist, canvasOf, scaled, otsu, lumOf };
+  return { deskew, skewAngle, crossTop, detectGrid, findCorners, warp, enhance, cellFeatures, cluster, regroup, consistent, templates, guess, groupDist, canvasOf, scaled, otsu, lumOf };
 })();

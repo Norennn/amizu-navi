@@ -320,7 +320,15 @@ function totalsFrom(t) {
 async function ensureTextInfo(p, after) {
   if (p.txtV === 1 || !p.src || p.src.type !== 'pdf') return;
   const info = await pdfInfo(p); if (p !== S.p) return;
-  p.castOn = castOnFrom(info.text); p.totals = totalsFrom(info.text); p.txtV = 1; save();
+  p.castOn = castOnFrom(info.text); p.totals = totalsFrom(info.text); p.txtV = 1;
+  // 英語の編み図か（英語の編み方の言葉が多く、日本語がほとんどない）
+  const t = info.text || '', en = (t.match(/knit|purl|k2tog|ssk|repeat|stitch|chart/gi) || []).length, ja = (t.match(/[\u3040-\u30ff\u4e00-\u9fff]/g) || []).length;
+  if (!p.styleSet && p.kind === 'knit' && en >= 6 && ja < en * 2 && p.style !== 'en') {
+    p.style = 'en';
+    if (S.ginfo && p === S.p) { p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count && !l.ok) { l.guess = Vision.guess(gi, craft(), S.T, 'en'); l.spread = false; } }); blankDefault(); spreadGuesses(); if (S.view === 'setup') renderSetup(); }
+    toast('英語の編み図のようです。英語式の記号で読み取りました（設定の「記号の種類」で変えられます）', { ms: 5000 });
+  }
+  save();
   if (after) after();
 }
 /* 全体の1段目が作り目か（段の並びの最初が図の1段目のとき） */
@@ -577,6 +585,37 @@ window.addEventListener('resize', () => { if (S.view === 'correct') drawCorrect(
 
 /* ================= かんたん設定 ================= */
 const craft = () => S.p.kind === 'knit' ? 'knit' : 'crochet';
+/* 記号の流儀：日本式（JIS）か英語式か。英語式は裏目が「•」、2目一度が斜め線1本など */
+const styleOf = () => (S.p && S.p.style) || 'jp';
+/* 編み込み模様の色の名前 */
+function colorName(c) {
+  const [r, g, b] = c, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, sat = mx - mn;
+  if (sat < 28) return l > 225 ? '白' : l > 175 ? '薄い灰' : l > 95 ? '灰' : '黒';
+  let h; if (mx === r) h = ((g - b) / sat) % 6; else if (mx === g) h = (b - r) / sat + 2; else h = (r - g) / sat + 4; h = (h * 60 + 360) % 360;
+  const dark = l < 80, light = l > 190;
+  if (h < 15 || h >= 340) return light ? '桃' : dark ? 'えんじ' : '赤';
+  if (h < 40) return l < 110 ? '茶' : light ? 'ベージュ' : '橙';
+  if (h < 70) return dark ? 'からし' : light ? 'クリーム' : '黄';
+  if (h < 160) return dark ? '深緑' : light ? '若草' : '緑';
+  if (h < 200) return light ? '水色' : dark ? '青緑' : '青緑';
+  if (h < 250) return dark ? '紺' : light ? '水色' : '青';
+  if (h < 290) return light ? '薄紫' : '紫';
+  return light ? '桃' : '赤紫';
+}
+const hexOf = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+/* まとまりの色の名前（同じ名前が2つあれば「青1」「青2」） */
+function colorNames(p) {
+  const out = new Map(), seen = new Map();
+  (p.groups || []).forEach((l, k) => { if (l && l.color) { const n = colorName(l.color); seen.set(n, (seen.get(n) || 0) + 1); } });
+  const idx = new Map(), byKey = new Map();
+  (p.groups || []).forEach((l, k) => {
+    if (!l || !l.color) return; const key = l.color.join(','); if (byKey.has(key)) { out.set(k, byKey.get(key)); return; }
+    const n = colorName(l.color); let nm = n;
+    if (seen.get(n) > 1) { const sameCol = new Set((p.groups || []).filter(q => q && q.color && colorName(q.color) === n).map(q => q.color.join(','))); if (sameCol.size > 1) { idx.set(n, (idx.get(n) || 0) + 1); nm = n + idx.get(n); } }
+    byKey.set(key, nm); out.set(k, nm);
+  });
+  return out;
+}
 const symOf = g => { const l = S.p.groups[g]; return (l && (l.sym || (l.guess && l.guess[0]))) || 'same'; };
 const wsOf = g => { const l = S.p.groups[g]; return (l && l.wsSym) || SYM.ws(symOf(g)); };
 const nameOf = k => (SYM.D[k] || SYM.D.same).n;
@@ -610,7 +649,10 @@ function computeGroups(recluster) {
   const p = S.p, bc = baseCanvas(), all = [], spans = [];
   for (let b = 0; b <= XB(p).length; b++) {
     const f = Vision.cellFeatures(bc, blkGrid(p, b), b ? null : p.noSpan), off = all.length;
-    for (const x of f) all.push(x);
+    // 地の色の番号はブロックごとなので、ブロックで区別する
+    for (const x of f) { x.fc = b * 100 + (x.fc || 0); all.push(x); }
+    if (f.colorwork) all.colorwork = true;
+    all.palette = all.palette || {}; (f.palette || []).forEach((c, i) => { all.palette[b * 100 + i] = c; });
     for (const sp of f.spans) spans.push({ ...sp, i0: sp.i0 + off, blk: b });
   }
   all.spans = spans; all.cols = p.grid.cols; S.feats = all;
@@ -620,14 +662,17 @@ function computeGroups(recluster) {
     const r = Vision.cluster(S.feats, p.thr); p.assign = r.assign; S.ginfo = r.groups; p.guessV = GUESS_V;
     p.groups = r.groups.map(g => {
       let best = null, bd = 0.22; for (const o of old) { const d = Vision.groupDist(g, o.gi); if (d < bd) { bd = d; best = o.lab; } }
-      const guess = Vision.guess(g, craft(), S.T), side = g.crossSide || null;
+      const guess = Vision.guess(g, craft(), S.T, styleOf()), side = g.crossSide || null;
       return best ? { ...best, guess, spread: false, side } : { sym: null, ok: false, guess, side };
     });
   } else {
     S.ginfo = Vision.regroup(S.feats, p.assign);
-    S.ginfo.forEach((g, k) => { if (!p.groups[k]) p.groups[k] = { sym: null, ok: false, guess: [] }; if (!p.groups[k].guess || !p.groups[k].guess.length) p.groups[k].guess = g.count ? Vision.guess(g, craft(), S.T) : ['same']; });
+    S.ginfo.forEach((g, k) => { if (!p.groups[k]) p.groups[k] = { sym: null, ok: false, guess: [] }; if (!p.groups[k].guess || !p.groups[k].guess.length) p.groups[k].guess = g.count ? Vision.guess(g, craft(), S.T, styleOf()) : ['same']; });
   }
   p.v = 2; p.spans = S.feats.spans.map(s => [s.gi, s.c, s.len, s.blk]);
+  // 編み込み模様：まとまりごとの地の色を覚える（編む画面では画像を読み直さないため）
+  p.colorwork = !!S.feats.colorwork;
+  S.ginfo.forEach((g, k) => { const l = p.groups[k]; if (!l) return; if (p.colorwork && g.color && !g.nocell) l.color = g.color; else delete l.color; });
   blankDefault(); spreadGuesses();
 }
 /* 同じ長さのまたがる記号が複数あるときは、最初の推測が重ならないようにずらす */
@@ -640,7 +685,7 @@ function upgradeGuesses(p) {
   const changed = [];
   S.ginfo.forEach((g, k) => {
     const l = p.groups[k]; if (!l || !g.count || g.blank || g.nocell) return;
-    const ng = Vision.guess(g, craft(), S.T), top = ng[0], D = SYM.D;
+    const ng = Vision.guess(g, craft(), S.T, styleOf()), top = ng[0], D = SYM.D;
     l.side = g.crossSide || null;
     if (!l.ok) { l.guess = ng; l.spread = false; return; }
     if (!top || l.sym === top) return;
@@ -664,10 +709,11 @@ function spreadGuesses() {
 /* 空白のマスの推測：表目の「｜」がたくさん描かれていれば、空白は裏目 */
 function blankDefault() {
   const p = S.p; if (craft() !== 'knit' || !S.ginfo) return;
-  let k = 0, tot = 0, bg = -1;
-  S.ginfo.forEach((g, i) => { if (!g.count || g.span) return; if (g.blank && !g.nocell) bg = i; tot += g.count; if (!g.blank && symOf(i) === 'k') k += g.count; });
-  if (bg < 0 || p.groups[bg].ok) return;
-  p.groups[bg].guess = k > tot * 0.05 ? ['pb', 'kb', 'none'] : ['kb', 'pb', 'none'];
+  let k = 0, tot = 0; const bgs = [];
+  S.ginfo.forEach((g, i) => { if (!g.count || g.span) return; if (g.blank && !g.nocell) bgs.push(i); tot += g.count; if (!g.blank && symOf(i) === 'k') k += g.count; });
+  // 「｜」がたくさん描かれていれば空白は裏目。英語式と編み込み模様では、空白はふつう表目
+  const purl = k > tot * 0.05 && !p.colorwork && styleOf() !== 'en';
+  for (const bg of bgs) if (!p.groups[bg].ok) p.groups[bg].guess = purl ? ['pb', 'kb', 'none'] : ['kb', 'pb', 'none'];
 }
 const spanOfCell = i => { const p = S.p, q = cellPos(p, i); return q && (p.spans || []).find(s => (s[3] || 0) === q.b && s[0] === q.r && q.c >= s[1] && q.c < s[1] + s[2]) || null; };
 function groupThumb(g, h) {
@@ -690,6 +736,8 @@ const CH = {
     [false, '1段目は裏から', '奇数段が裏段になる', '<rect x="8" y="8" width="32" height="32" rx="4" fill="#ff6f5e" stroke="#22357a" stroke-width="3"/><path d="M14 24H34" stroke="#191b26" stroke-width="3"/>']],
   mirror: [[false, '裏段も図の向き', '図と同じ並び（おすすめ）', '<path d="M8 24H40M40 24l-6-5M40 24l-6 5" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>'],
     [true, '裏段は左右反転', '記号の帯だけ、編む順に右から読む', '<path d="M24 6V42" stroke="#c3c8d8" stroke-width="2"/><path d="M8 24h10M30 24h10M18 24l-4-4M18 24l-4 4M30 24l4-4M30 24l4 4" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>']],
+  style: [['jp', '日本式の記号', 'JIS記号（裏目は「—」）', '<path d="M12 24H36" stroke="#191b26" stroke-width="3.5" stroke-linecap="round"/><rect x="6" y="8" width="36" height="32" rx="4" fill="none" stroke="#22357a" stroke-width="3"/>'],
+    ['en', '英語式の記号', '裏目は「•」、2目一度は「／」', '<circle cx="24" cy="24" r="4.5" fill="#191b26"/><rect x="6" y="8" width="36" height="32" rx="4" fill="none" stroke="#22357a" stroke-width="3"/>']],
   rowFrom: [['bottom', '段は下から数える', '日本の編み図の標準', '<path d="M24 40V10M24 10l-6 6M24 10l6 6" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>'],
     ['top', '段は上から数える', '', '<path d="M24 8V38M24 38l-6-6M24 38l6-6" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>']],
   dir: [['ccw', '反時計回り', '右利きで表を見て編むとき', '<path d="M36 14A15 15 0 1 0 39 26" fill="none" stroke="#22357a" stroke-width="3" stroke-linecap="round"/><path d="M30 12l7 2-2 7" fill="none" stroke="#22357a" stroke-width="3" stroke-linecap="round"/>'],
@@ -717,7 +765,7 @@ function renderSetup() {
     (!round && p.grid.alts && p.grid.alts.length > 1 ? '<button class="btn" id="s-alt">別の図のブロックを使う（' + (altIndex() + 1) + '/' + p.grid.alts.length + '）</button>' : '') +
     '<button class="btn ghost" id="s-full">' + (S.full ? '図の範囲に寄せる' : 'ページ全体を表示') + '</button><button class="btn ghost" id="s-warp">写真のゆがみを直す</button></div>' +
     (round ? '' : '<p class="tip">マスをタップすると、そのマスの記号を個別に直せます。</p>') + '</div>' +
-    '<div class="sec" id="s2"><h3><i>2</i>編み方</h3>' + choiceRow('kind', '種類') +
+    '<div class="sec" id="s2"><h3><i>2</i>編み方</h3>' + choiceRow('kind', '種類') + (p.kind === 'knit' ? choiceRow('style', '記号の種類', { style: styleOf() }) : '') +
     (round ? choiceRow('dir', '編む向き', p.round) :
       choiceRow('flat', '編み方') + (p.flat ? choiceRow('firstRS', 'どの段が裏段？') + choiceRow('mirror', '裏段の表示') : '') + choiceRow('rowFrom', '段の数え方')) + '</div>' +
     (round ? '' :
@@ -837,11 +885,16 @@ $('#setup').addEventListener('click', e => {
     const key = ch.dataset.ck, v = CH[key][+ch.dataset.ci][0];
     if (key === 'dir') { p.round.dir = v; save(); renderSetup(); return; }
     const prev = p[key]; p[key] = v; save();
+    if (key === 'style' && prev !== v && S.ginfo) {
+      p.styleSet = true;
+      p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count && !l.ok) { l.guess = Vision.guess(gi, craft(), S.T, styleOf()); l.spread = false; } });
+      blankDefault(); spreadGuesses();
+    }
     if (key === 'kind' && prev !== v) {
       if (v === 'round') { if (!p.round) initRound(); renderSetup(); return; }
       if (!p.grid) p.grid = defaultGrid(S.img.naturalWidth, S.img.naturalHeight);
       if (!S.ginfo) { computeGroups(!(p.assign.length === nCells(p))); }
-      if ((prev === 'knit') !== (v === 'knit')) p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count) { l.guess = Vision.guess(gi, craft(), S.T); if (l.sym && SYM.D[l.sym].craft !== 'any' && SYM.D[l.sym].craft !== craft()) { l.sym = null; l.ok = false; } } });
+      if ((prev === 'knit') !== (v === 'knit')) p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count) { l.guess = Vision.guess(gi, craft(), S.T, styleOf()); if (l.sym && SYM.D[l.sym].craft !== 'any' && SYM.D[l.sym].craft !== craft()) { l.sym = null; l.ok = false; } } });
       blankDefault();
     }
     renderSetup(); return;
@@ -911,7 +964,7 @@ function cellFix(i) {
     const b = e.target.closest('button'); if (!b) return; let g = b.dataset.g;
     if (g === 'new') { g = p.groups.length; p.groups.push({ sym: null, ok: false, guess: [] }); } else g = +g;
     p.assign[i] = g; S.ginfo = Vision.regroup(S.feats, p.assign);
-    if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T);
+    if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T, styleOf());
     save(); closeSheet(); drawStage(); renderGroups(); renderPreview(); updateGoNote();
     if (b.dataset.g === 'new') pickSym(g);
   };
@@ -937,7 +990,7 @@ function spanFix(sp) {
       if (g === 'new') { g = p.groups.length; p.groups.push({ sym: null, ok: false, guess: [] }); } else g = +g;
       for (let k = 0; k < len; k++) p.assign[i0 + k] = g;
       S.ginfo = Vision.regroup(S.feats, p.assign);
-      if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T);
+      if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T, styleOf());
       if (b.dataset.g === 'new') setTimeout(() => pickSym(g), 0);
     }
     save(); drawStage(); renderGroups(); renderPreview(); updateGoNote();
@@ -946,6 +999,7 @@ function spanFix(sp) {
 function renderGroups() {
   const p = S.p, el = $('#g-list'); if (!el || !S.ginfo) return;
   const order = S.ginfo.map((_, g) => g).sort((a, b) => (S.ginfo[b].blank && !S.ginfo[b].nocell) - (S.ginfo[a].blank && !S.ginfo[a].nocell));
+  const cn = colorNames(p), sw = g => p.groups[g] && p.groups[g].color ? '<i class="csw" style="background:' + hexOf(p.groups[g].color) + '"></i>' : '';
   el.innerHTML = order.map(g => {
     const gi = S.ginfo[g];
     if (!gi.count) return '';
@@ -954,10 +1008,10 @@ function renderGroups() {
     const see = '<button class="btn ghost" data-see>' + (S.selG === g ? '場所を隠す' : '場所を見る') + '</button>';
     if (gi.blank && !gi.nocell && craft() === 'knit') {
       const pick = v => '<button class="btn' + (sym === v ? ' pri' : '') + '" data-blank="' + v + '" aria-pressed="' + (l.ok && sym === v) + '">' + (v === 'kb' ? '表目' : '裏目') + (sym === v && !l.ok ? '？' : '') + '</button>';
-      return '<div class="grp blankq' + (S.selG === g ? ' sel' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="nm">空白のマスは？</div><div class="cnt">' + gi.count + 'か所。編み図の凡例（記号の説明）を見て選んでください</div>' +
+      return '<div class="grp blankq' + (S.selG === g ? ' sel' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="nm">' + (cn.has(g) ? sw(g) + esc(cn.get(g)) + 'のマスは？' : '空白のマスは？') + '</div><div class="cnt">' + gi.count + 'か所。' + (cn.has(g) ? '編み込み模様の色です。記号のないマスを何で編むか選んでください' : '編み図の凡例（記号の説明）を見て選んでください') + '</div>' +
         (l.ok ? wsl : '') + '<div class="acts">' + pick('kb') + pick('pb') + '<button class="btn ghost" data-change>その他</button>' + see + '</div></div></div>';
     }
-    return '<div class="grp' + (S.selG === g ? ' sel' : '') + (gi.span >= 3 ? ' wide' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="cnt">' + gi.count + 'か所' + (gi.span ? '・' + gi.span + 'マスにまたがる記号' : '') + '</div><div class="nm' + (l.ok ? '' : ' guess') + '">' +
+    return '<div class="grp' + (S.selG === g ? ' sel' : '') + (gi.span >= 3 ? ' wide' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="cnt">' + gi.count + 'か所' + (gi.span ? '・' + gi.span + 'マスにまたがる記号' : '') + (cn.has(g) ? '・' + sw(g) + esc(cn.get(g)) + 'のマス' : '') + '</div><div class="nm' + (l.ok ? '' : ' guess') + '">' +
       esc(nameOf(sym)) + (l.ok ? '' : '？') + '</div>' + wsl + '<div class="acts">' +
       (l.ok ? '<button class="btn" data-change>変更</button>' : '<button class="btn pri" data-ok>✓ これでOK</button><button class="btn" data-change>ちがう</button>') +
       '<button class="btn ghost" data-see>' + (S.selG === g ? '場所を隠す' : '場所を見る') + '</button></div></div></div>';
@@ -1018,14 +1072,15 @@ function rowInfo(r) {
   return { r, gi, blk: at.b, ws, cells: dc, rtl, order, workOf };
 }
 function runs(info) {
-  const out = [], mk = marksOf(S.p, info.blk || 0); let prev = null;
+  const out = [], mk = marksOf(S.p, info.blk || 0); let prev = null, cn = null;
   info.order.forEach((di, w) => {
     const cell = info.cells[di], d = SYM.D[cell.disp] || SYM.D.same;
     // 前の目との間にマーカーがあれば、印を入れて並びを区切る
     if (prev && mk.size) { const k = Math.max(prev.c, cell.c); if (Math.abs(prev.c - cell.c) === (prev.c < cell.c ? prev.len : cell.len) && mk.has(k)) out.push({ mk: true }); }
     prev = cell; if (d.skip) return;
-    const last = out[out.length - 1];
-    if (last && !last.mk && last.k === cell.disp) { last.n++; last.end = w; } else out.push({ k: cell.disp, lab: d.short, n: 1, start: w, end: w });
+    const last = out[out.length - 1], l = S.p.groups[cell.grp], col = l && l.color ? l.color : null, ck = cell.disp + (col ? '|' + col.join(',') : '');
+    if (last && !last.mk && last.ck === ck) { last.n++; last.end = w; }
+    else out.push({ k: cell.disp, ck, lab: d.short, n: 1, start: w, end: w, col, cname: col ? (cn || (cn = colorNames(S.p))).get(cell.grp) : '' });
   });
   while (out.length && out[0].mk) out.shift(); while (out.length && out[out.length - 1].mk) out.pop();
   return out;
@@ -1034,7 +1089,10 @@ function runsHTML(info, stitch) {
   let h = '', sep = false;
   for (const u of runs(info)) {
     if (u.mk) { h += '<span class="mkr" title="マーカー" aria-label="マーカー">◆</span>'; sep = false; continue; }
-    h += (sep ? '<span class="sep">・</span>' : '') + '<span class="' + (stitch >= u.start && stitch <= u.end ? 'now' : '') + '">' + esc(u.lab.length <= 2 ? u.lab + u.n : (u.n > 1 ? u.lab + '×' + u.n : u.lab)) + '</span>'; sep = true;
+    // 編み込み模様は「紺3」のように色の名前で。表目以外の目は「紺 裏2」
+    const plainK = u.k === 'k' || u.k === 'kb', lab = u.col ? (plainK ? u.cname : u.cname + ' ' + u.lab) : u.lab;
+    const txt = (u.col ? plainK || u.lab.length <= 2 : lab.length <= 2) ? lab + u.n : (u.n > 1 ? lab + '×' + u.n : lab);
+    h += (sep ? '<span class="sep">・</span>' : '') + '<span class="' + (stitch >= u.start && stitch <= u.end ? 'now' : '') + '">' + (u.col ? '<i class="csw" style="background:' + hexOf(u.col) + '"></i>' : '') + esc(txt) + '</span>'; sep = true;
   }
   return h || '<span style="opacity:.7">この段には編む目がありません</span>';
 }

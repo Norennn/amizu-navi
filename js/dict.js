@@ -125,5 +125,16 @@ window.SYM = (() => {
   };
   const list = craft => Object.values(D).filter(d => d.craft === craft || d.craft === 'any');
   const ws = k => (D[k] && D[k].ws) || k;
-  return { D, svg, list, ws };
+  // 英語の編み図でよく使う形（名前の推測にだけ使う）。裏目は点、2目一度は斜め線1本など
+  const EN = {
+    p: '<circle cx="50" cy="50" r="10" fill="currentColor"/>',
+    k2tog: '<path d="M24 82L76 18"/>',
+    ssk: '<path d="M24 18L76 82"/>',
+    cdd: '<path d="M18 80L50 22L82 80"/>',
+    m1: '<path d="M24 78V26L50 58L76 26V78"/>',
+    bo: '<path d="M24 50H76" stroke-width="16"/>'
+  };
+  const svgEN = (k, color = '#111', sw = 7) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="color:' + color + '" fill="none" stroke="currentColor" stroke-width="' + sw +
+    '" stroke-linecap="round" stroke-linejoin="round">' + EN[k] + '</svg>';
+  return { D, svg, list, ws, EN, svgEN };
 })();
