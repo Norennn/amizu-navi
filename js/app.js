@@ -463,7 +463,25 @@ async function showPages(pdf) {
   for (let n = 1; n <= pdf.numPages; n++) {
     const b = document.createElement('button'); b.innerHTML = '<span>' + n + 'ページ</span>'; b.onclick = () => usePdfPage(n); box.appendChild(b); btns.push(b);
   }
-  for (let n = 1; n <= pdf.numPages && S.view === 'pages'; n++) { try { btns[n - 1].prepend(await renderPdfPage(pdf, n, 360)); } catch (e) {} }
+  $('#pg-rec').innerHTML = ''; $('#pg-tip').textContent = '編み図が載っているページをタップしてください。';
+  const sc = [];
+  for (let n = 1; n <= pdf.numPages && S.view === 'pages'; n++) {
+    try { const c = await renderPdfPage(pdf, n, 360); btns[n - 1].prepend(c); sc[n - 1] = pageScore(c); } catch (e) { sc[n - 1] = 0; }
+  }
+  if (S.view !== 'pages') return;
+  // マス目の線が多いページを「編み図らしい」と示す
+  const best = Math.max(0, ...sc), rec = best >= 40 ? sc.map((v, i) => v >= best * 0.35 ? i + 1 : 0).filter(Boolean) : [];
+  rec.forEach(n => { btns[n - 1].classList.add('rec'); btns[n - 1].insertAdjacentHTML('beforeend', '<em class="recb">編み図らしい</em>'); });
+  if (rec.length) {
+    $('#pg-tip').textContent = rec.length === 1 ? 'マス目のあるページを見つけました。' : 'マス目のあるページが' + rec.length + 'つあります。編むほうを選んでください。';
+    $('#pg-rec').innerHTML = '<div class="pagerec">' + rec.map(n => '<button class="btn pri" data-pg="' + n + '">' + n + 'ページを使う</button>').join('') + '</div>';
+    $('#pg-rec').querySelectorAll('[data-pg]').forEach(b => b.onclick = () => usePdfPage(+b.dataset.pg));
+  }
+}
+function pageScore(c) {
+  try { const m = Vision.lineMap(c, false), W = c.width, H = c.height;
+    const lh = m.h.filter(l => l.e - l.s > W * 0.15).length, lv = m.v.filter(l => l.e - l.s > H * 0.08).length;
+    return lh >= 5 && lv >= 5 ? lh * lv : 0; } catch (e) { return 0; }
 }
 async function usePdfPage(n) {
   busy('ページを描いています…');
@@ -729,6 +747,9 @@ function region(p, m = 0.04) {
 function defaultGrid(w, h) { return { x0: w * 0.1, x1: w * 0.9, y0: h * 0.1, y1: h * 0.9, rows: 10, cols: 10 }; }
 async function openSetup(o) {
   S.cm = -1; S.trace = false; S.tracing = null; S.zoom = null; S.gh = [];
+  const sm0 = prefGet('amizu-setupmode'); S.smode = sm0 === 'detail' || sm0 === 'all' ? sm0 : 'simple'; S.stab = 'range';
+  const FT = { s1: 'range', s2: 'how', s3: 'sym', s4: 'prev', s5: 'seq' };
+  if (o.focus && FT[o.focus]) { S.stab = FT[o.focus]; if (S.smode === 'simple' && o.focus === 's5') S.smode = 'detail'; }
   const p = S.p; show('setup'); busy('編み図を読み取っています…'); await frame();
   try {
     const bc = baseCanvas(); S.full = false; S.selG = -1;
@@ -742,7 +763,7 @@ async function openSetup(o) {
   done(); renderSetup(); ensureTextInfo(p, () => { if (S.view === 'setup') renderSeq(); });
   if (S.repaired) { toast('文字や線が重なった' + S.repaired + 'マスを、繰り返しの同じ位置のマスから埋めました。違っていたらマスをタップして直せます。', { ms: 6000 }); S.repaired = 0; }
   if (upg && upg.length) toast('記号の推測を新しくしました：' + upg.join('、'), { ms: 5000 }); ensureSeq(p, () => { if (S.view === 'setup') { drawStage(); renderGroups(); renderPreview(); updateGoNote(); renderSeq(); } });
-  if (o.focus) setTimeout(() => document.getElementById(o.focus)?.scrollIntoView({ behavior: 'smooth' }), 60);
+  if (o.focus && S.smode !== 'detail') setTimeout(() => document.getElementById(o.focus)?.scrollIntoView({ behavior: 'smooth' }), 60);
 }
 function initRound() {
   const w = S.img.naturalWidth, h = S.img.naturalHeight;
@@ -860,9 +881,14 @@ function stepper(id, label, v) {
 }
 function renderSetup() {
   const p = S.p, round = p.kind === 'round', el = $('#setup');
+  if (round && S.stab === 'sym' || round && S.stab === 'prev') S.stab = 'range';
+  el.className = 'wrap m-' + S.smode + (round ? ' isround' : '') + (!round && !S.auto && p.grid.cols > 1 ? ' nogrid' : ''); el.dataset.tab = S.stab;
+  const tabs = setupTabs();
   el.innerHTML =
-    '<div class="sec" style="border-top:0;padding-top:6px"><label class="q" for="s-name">作品名</label><input class="field" id="s-name" maxlength="60"></div>' +
-    '<div class="sec" id="s1"><h3><i>1</i>' + (round ? '中心と段' : '範囲とマス目') + '</h3><p class="desc">' +
+    '<div class="segm" role="group" aria-label="設定の表示"><button data-smode="simple" aria-pressed="' + (S.smode === 'simple') + '">かんたん</button><button data-smode="detail" aria-pressed="' + (S.smode === 'detail') + '">くわしく</button></div>' +
+    '<nav class="stabs" aria-label="設定の項目">' + tabs.map(([k, n], i) => '<button data-stab="' + k + '" aria-current="' + (S.stab === k) + '"><i>' + (i + 1) + '</i>' + n + '</button>').join('') + '</nav>' +
+    '<div class="sec" data-tab="range" style="border-top:0;padding-top:6px"><label class="q" for="s-name">作品名</label><input class="field" id="s-name" maxlength="60"></div>' +
+    '<div class="sec" id="s1" data-tab="range"><h3><i>1</i>' + (round ? '中心と段' : '範囲とマス目') + '</h3><p class="desc">' +
     (round ? '黄色い丸の一つを編み図の中心に、もう一つを一番外側の段に合わせ、段数を入れてください。' :
       S.auto ? '罫線から自動で読み取りました。重ねた線がマス目とずれていないか確認してください。ずれていたら、黄色い丸で四隅を合わせます。' :
         'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。' +
@@ -874,21 +900,73 @@ function renderSetup() {
     (!round && p.grid.alts && p.grid.alts.length > 1 ? '<button class="btn" id="s-alt">別の図のブロックを使う（' + (altIndex() + 1) + '/' + p.grid.alts.length + '）</button>' : '') +
     '<button class="btn ghost" id="s-full">' + (S.full ? '図の範囲に寄せる' : 'ページ全体を表示') + '</button><button class="btn ghost" id="s-warp">写真のゆがみを直す</button></div>' +
     (round ? '' : '<p class="tip">マスをタップすると、そのマスの記号を個別に直せます。</p>') + '</div>' +
-    '<div class="sec" id="s2"><h3><i>2</i>編み方</h3>' + choiceRow('kind', '種類') + (p.kind === 'knit' ? choiceRow('style', '記号の種類', { style: styleOf() }) : '') +
+    '<div id="s-sum" class="only-simple"></div>' +
+    '<div class="sec" id="s2" data-tab="how"><h3><i>2</i>編み方</h3>' + choiceRow('kind', '種類') + (p.kind === 'knit' ? choiceRow('style', '記号の種類', { style: styleOf() }) : '') +
     (round ? choiceRow('dir', '編む向き', p.round) :
       choiceRow('flat', '編み方') + (p.flat ? choiceRow('firstRS', 'どの段が裏段？') + choiceRow('mirror', '裏段の表示') : '') + choiceRow('rowFrom', '段の数え方')) + '</div>' +
     (round ? '' :
-      '<div class="sec" id="s3"><h3><i>3</i>記号の確認</h3><p class="desc">同じ形の記号をまとめました。名前が合っていれば「これでOK」を押してください。' + (p.flat ? '裏段での置き換え先は自動で決まります。' : '') + '</p>' +
-      '<div class="bar"><button class="btn" id="s-allok">推測をすべて確定</button></div><div class="groups" id="g-list"></div><div id="s-learn"></div>' +
-      '<div class="slider" style="margin-top:14px"><span>細かく分ける</span><input type="range" id="s-thr" min="0.12" max="0.5" step="0.02" aria-label="記号のまとめ方"><span>大きくまとめる</span></div></div>' +
-      '<div class="sec" id="s4"><h3><i>4</i>プレビュー</h3><div class="pv" id="pv"></div></div>') +
-    '<div class="sec" id="s5"><h3><i>' + (round ? 3 : 5) + '</i>段の繰り返し</h3><p class="desc">図の一部を何回も繰り返して編むときは、編む順に登録します。全体の何段目かから、図のどの段を編むかを自動で対応させます。</p><div id="sq"></div></div>' +
+      '<div class="sec" id="s3" data-tab="sym"><h3><i>3</i>記号の確認</h3><p class="desc" id="s3-desc">同じ形の記号をまとめました。名前が合っていれば「これでOK」を押してください。' + (p.flat ? '裏段での置き換え先は自動で決まります。' : '') + '</p>' +
+      '<div class="bar" id="s-allbar"><button class="btn" id="s-allok">推測をすべて確定</button></div><div class="groups" id="g-list"></div><div id="g-auto" class="only-simple"></div><div id="s-learn"></div>' +
+      '<div class="slider only-detail" style="margin-top:14px"><span>細かく分ける</span><input type="range" id="s-thr" min="0.12" max="0.5" step="0.02" aria-label="記号のまとめ方"><span>大きくまとめる</span></div></div>' +
+      '<div class="sec" id="s4" data-tab="prev"><h3><i>4</i>プレビュー</h3><div class="pv" id="pv"></div></div>') +
+    '<div class="sec" id="s5" data-tab="seq"><h3><i>' + (round ? 3 : 5) + '</i>段の繰り返し</h3><p class="desc">図の一部を何回も繰り返して編むときは、編む順に登録します。全体の何段目かから、図のどの段を編むかを自動で対応させます。</p><div id="sq"></div></div>' +
     '<div class="sticky-go"><small id="go-note"></small><button class="btn pri" id="s-go" style="min-height:56px;font-size:17px">この内容で編みはじめる</button></div>';
+  // くわしく：各項目の下に「次へ」
+  el.querySelectorAll('.sec[id][data-tab]').forEach(sec => { const i = tabs.findIndex(t => t[0] === sec.dataset.tab), nx = tabs[i + 1];
+    if (nx) sec.insertAdjacentHTML('beforeend', '<div class="nextstep only-detail"><button class="btn" data-stab="' + nx[0] + '">次へ：' + nx[1] + ' ›</button></div>'); });
   $('#s-name').value = p.name; renderAdjust(); stageGestures();
   $('#s-name').oninput = e => { p.name = e.target.value.trim() || '編み図'; save(); };
   if (!round) $('#s-thr').value = p.thr;
   drawStage(); if (!round) { renderGroups(); renderPreview(); } renderSeq();
   updateGoNote();
+}
+function setupTabs() {
+  return S.p.kind === 'round' ? [['range', '中心と段'], ['how', '編み方'], ['seq', '段の並び']]
+    : [['range', '範囲'], ['how', '編み方'], ['sym', '記号'], ['prev', '確認'], ['seq', '段数']];
+}
+function setTab(k) {
+  S.stab = k; const el = $('#setup'); el.dataset.tab = k;
+  el.querySelectorAll('.stabs [data-stab]').forEach(b => b.setAttribute('aria-current', b.dataset.stab === k));
+  const tb = el.querySelector('.stabs [aria-current="true"]'); if (tb) tb.scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (k === 'range') drawStage();
+  window.scrollTo({ top: 0 });
+}
+function setMode(m, tab) {
+  S.smode = m; prefSet('amizu-setupmode', m); if (tab) S.stab = tab;
+  S.cm = -1; S.trace = false; renderSetup(); window.scrollTo({ top: 0 });
+}
+// かんたん設定：読み取った内容のまとめ
+function renderSummary() {
+  const el = $('#s-sum'), p = S.p; if (!el) return;
+  const round = p.kind === 'round', kindN = CH.kind.find(c => c[0] === p.kind)[1];
+  const how = round ? kindN + '・' + (p.round.dir === 'cw' ? '時計回り' : '反時計回り') :
+    [kindN, p.kind === 'knit' && styleOf() === 'en' ? '英語式の記号' : '', p.flat ? '往復編み' : '輪編み', p.flat ? (p.firstRS ? '1段目は表から' : '1段目は裏から') : '', p.rowFrom === 'top' ? '段は上から' : ''].filter(Boolean).join('・');
+  const q = seqOf(p), tot = total(p);
+  const grid = round ? p.round.rows + '段' : p.grid.cols <= 1 ? p.grid.rows + '段（段だけで使う）' : p.grid.rows + '段 × ' + p.grid.cols + '目';
+  const bad = !round && (!S.auto || lowConfidence());
+  const row = (ic, t, v, tab, warn) => '<button class="sum-row' + (warn ? ' bad' : '') + '" data-goto="' + tab + '"><span class="sum-ic" aria-hidden="true">' + ic + '</span><span class="sum-t"><small>' + t + '</small><b>' + esc(v) + '</b></span><span class="sum-go">' + (warn ? '合わせる' : '変える') + ' ›</span></button>';
+  el.innerHTML = '<div class="sum">' +
+    row(bad ? '!' : '✓', round ? '段' : 'マス目', bad ? (S.auto ? '線がずれているかもしれません' : 'マス目を見つけられませんでした') : grid, 'range', bad) +
+    row('✓', '編み方', how, 'how') +
+    row('✓', '全部の段数', tot + '段' + (q && tot !== chartRows(p) ? '（図の段を繰り返して編みます）' : ''), 'seq') + '</div>' +
+    (bad ? '<div class="sum-warn"><b>' + (S.auto ? '重ねた線と編み図のマス目を見比べてください。' : 'この図からは、マス目を見つけられませんでした。') + '</b>' +
+      'マス目のない記号図（かぎ針の記号図など）は、記号を自動では読めません。そのときは「段だけで使う」で、段の帯と段数の管理だけ使えます。' +
+      '<div class="bar"><button class="btn pri" data-goto="range">範囲を手で合わせる</button>' + (p.grid.cols > 1 ? '<button class="btn" data-rowsonly>段だけで使う</button>' : '') +
+      (S.auto ? '' : '<button class="btn" data-ck="kind" data-ci="2">円形の図として使う</button>') + '</div></div>' : '');
+}
+// かんたん設定：自動で決めた記号を小さく並べる
+function renderAutoSyms() {
+  const el = $('#g-auto'), p = S.p; if (!el) return; if (S.smode !== 'simple' || !S.ginfo) { el.innerHTML = ''; return; }
+  const ks = S.ginfo.map((gi, k) => k).filter(k => S.ginfo[k].count && sureOf(k)), un = unsureList(), cn = colorNames(p);
+  const mainN = un.filter(k => S.ginfo[k].count > 2 || S.ginfo[k].blank).length;
+  const d = $('#s3-desc');
+  if (d) d.textContent = !un.length ? '記号' + ks.length + '種類が決まりました。違っていたら、下の一覧からタップして直せます。' :
+    '記号' + (ks.length + un.length) + '種類のうち、' + (ks.length ? ks.length + '種類は決まりました。' : '') + (mainN ? '下の' + mainN + '種類を確かめてください。合っていれば「これでOK」、違えば「ちがう」です。' + (mainN < un.length ? '（1〜2か所だけの記号は、たたんであります）' : '') : '1〜2か所だけの記号が' + un.length + '種類あります。気になるときだけ開いて確かめてください。');
+  const ab = $('#s-allbar'); if (ab) { ab.hidden = un.length < 2; const b = ab.querySelector('#s-allok'); if (b) b.textContent = '残り' + un.length + '種類を、推測どおりでOKにする'; }
+  if (!ks.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<details class="autosym"' + (un.length ? '' : ' open') + '><summary>決まった記号（' + ks.length + '種類）</summary><div class="chips">' +
+    ks.map(k => '<button class="chip" data-g="' + k + '" data-chip><span data-thumb="' + k + '"></span><b>' + esc(S.ginfo[k].blank && !S.ginfo[k].nocell ? (cn.get(k) || '空白') + '＝' + nameOf(symOf(k)) : nameOf(symOf(k))) + '</b><small>' + S.ginfo[k].count + 'か所</small></button>').join('') + '</div></details>';
+  el.querySelectorAll('[data-thumb]').forEach(sp => sp.replaceWith(groupThumb(+sp.dataset.thumb, 34)));
 }
 function altIndex() { const g = S.p.grid, a = g.alts || []; const i = a.findIndex(q => Math.abs(q.y0 - g.y0) < 2 && Math.abs(q.x0 - g.x0) < 2); return i < 0 ? 0 : i; }
 function renderSeq() {
@@ -932,15 +1010,16 @@ async function seqAuto() {
   toast((r.fromLabels ? '図の段番号から、段の並びを組み立てました' : x ? blkName(p, x.blk) + 'の' + x.a + '〜' + x.b + '段目を' + x.n + '回繰り返す形にしました' + (r.fromText ? '（回数は編み方の文章から）' : '') : '段の並びを作りました') + '。全部で' + total(p) + '段です', { ms: 6000 });
 }
 function updateGoNote() {
-  const n = S.p.kind === 'round' ? 0 : S.ginfo ? S.ginfo.filter((g, k) => g.count && !S.p.groups[k].ok).length : 0;
-  const el = $('#go-note'); if (el) el.textContent = n ? '未確認の記号' + n + '種類は、推測どおりにします' : '';
+  const simple = S.smode === 'simple', n = S.p.kind === 'round' ? 0 : S.ginfo ? (simple ? unsureList().length : S.ginfo.filter((g, k) => g.count && !S.p.groups[k].ok).length) : 0;
+  const el = $('#go-note'); if (el) el.textContent = simple && $('#setup').classList.contains('nogrid') ? '' : n ? (simple ? '確かめていない記号' : '未確認の記号') + n + '種類は、推測どおりにします' : '';
+  if (simple) renderSummary();
 }
 function drawStage() {
   const p = S.p, stg = $('#g-stage'); if (!stg || !S.img) return;
   const cv = $('#g-cv'), W = S.img.naturalWidth, H = S.img.naturalHeight;
   let vr = S.full ? { x: 0, y: 0, w: W, h: H } : region(p, 0.12);
   if (!S.full) { vr.x = Math.max(0, vr.x); vr.y = Math.max(0, vr.y); vr.w = Math.min(W - vr.x, vr.w); vr.h = Math.min(H - vr.y, vr.h); }
-  const maxW = stg.parentElement.clientWidth, cm0 = S.cm >= 0 && p.kind !== 'round', maxH = cm0 ? Math.max(220, Math.min(maxW, innerHeight * 0.42)) : Math.max(280, innerHeight * 0.66);
+  const maxW = stg.parentElement.clientWidth, cm0 = S.cm >= 0 && p.kind !== 'round', maxH = cm0 ? Math.max(220, Math.min(maxW, innerHeight * 0.42)) : Math.max(S.smode === 'simple' ? 200 : 280, innerHeight * (S.smode === 'simple' ? 0.42 : 0.66));
   // 角のモード：その角のまわり（数マス分）を大きく表示する
   const cmode = S.cm >= 0 && p.kind !== 'round' && p.grid;
   if (cmode) { const g0 = p.grid, cell = Math.max((g0.x1 - g0.x0) / g0.cols, (g0.y1 - g0.y0) / g0.rows), side = clamp(cell * 4, 40, Math.max(W, H)), [qx, qy] = cornerPt(g0, S.cm), asp = maxH / maxW;
@@ -1011,6 +1090,10 @@ function gridChanged(delay) {
 }
 $('#setup').addEventListener('click', e => {
   const p = S.p, t = e.target;
+  const sm = t.closest('[data-smode]'); if (sm) { if (sm.dataset.smode !== S.smode) setMode(sm.dataset.smode); return; }
+  const stb = t.closest('[data-stab]'); if (stb) { setTab(stb.dataset.stab); return; }
+  const gt = t.closest('[data-goto]'); if (gt) { setMode('detail', gt.dataset.goto); return; }
+  const chp = t.closest('[data-chip]'); if (chp) { pickSym(+chp.dataset.g); return; }
   const ch = t.closest('[data-ck]');
   if (ch) {
     const key = ch.dataset.ck, v = CH[key][+ch.dataset.ci][0];
@@ -1045,7 +1128,7 @@ $('#setup').addEventListener('click', e => {
   if (t.closest('#a-auto')) { p.manualCount = false; save(); if (!recount()) toast('囲んだ中の罫線を数えられませんでした'); renderAdjust(); gridChanged(); return; }
   if (t.closest('#s-croscan')) { croScan(); return; }
   if (t.closest('#s-crooff')) { delete p.cro; delete p.grid.ys; save(); renderSetup(); return; }
-  if (t.closest('#s-rowsonly')) { p.grid.cols = 1; p.xb = []; delete p.seq; renderSetup(); gridChanged(); toast('目数を1にしました。黄色い丸で上下の端を合わせ、段数を入れてください。'); return; }
+  if (t.closest('#s-rowsonly, [data-rowsonly]')) { p.grid.cols = 1; p.xb = []; delete p.seq; if (S.smode === 'simple') { S.smode = 'detail'; S.stab = 'range'; } renderSetup(); gridChanged(); toast('目数を1にしました。黄色い丸で上下の端を合わせ、段数を入れてください。'); return; }
   if (t.closest('#s-redetect')) { p.manualCount = false; S.gh = []; S.zoom = null; S.cm = -1; const g = Vision.detectGrid(baseCanvas(), S.p.src.type === 'image'); if (!g) { toast('マス目を見つけられませんでした。四隅を手で合わせてください。'); return; } p.grid = g; p.xb = []; delete p.seq; S.auto = true; renderSetup(); gridChanged(); toast('読み取り直しました'); return; }
   if (t.closest('#s-alt')) { const a = p.grid.alts, n = a[(altIndex() + 1) % a.length]; p.grid = { ...n, alts: a }; p.xb = []; delete p.seq; S.selG = -1; renderSetup(); gridChanged(); toast('別の図のブロックに切り替えました（' + n.rows + '段×' + n.cols + '目）'); return; }
   if (t.closest('#s-full')) { S.full = !S.full; S.zoom = null; S.cm = -1; renderSetup(); return; }
@@ -1207,11 +1290,19 @@ function renderLearn() {
 }
 function renderGroups() {
   const p = S.p, el = $('#g-list'); renderLowConf(); renderCro(); renderLearn(); if (!el || !S.ginfo) return;
-  const order = S.ginfo.map((_, g) => g).sort((a, b) => (S.ginfo[b].blank && !S.ginfo[b].nocell) - (S.ginfo[a].blank && !S.ginfo[a].nocell));
+  const order = S.ginfo.map((_, g) => g).sort((a, b) => (S.ginfo[b].blank && !S.ginfo[b].nocell) - (S.ginfo[a].blank && !S.ginfo[a].nocell) || (S.smode === 'simple' ? S.ginfo[b].count - S.ginfo[a].count : 0));
   const cn = colorNames(p), sw = g => p.groups[g] && p.groups[g].color ? '<i class="csw" style="background:' + hexOf(p.groups[g].color) + '"></i>' : '';
+  const simple = S.smode === 'simple', few = [];
   el.innerHTML = order.map(g => {
     const gi = S.ginfo[g];
     if (!gi.count) return '';
+    if (simple && sureOf(g)) return '';
+    if (simple && gi.count <= 2 && !gi.blank) { few.push(g); return ''; }
+    return card(g);
+  }).join('') + (few.length ? '<details class="fewsym"' + (S.fewOpen ? ' open' : '') + '><summary>1〜2か所だけの記号（' + few.length + '種類）<small>文字の重なりなどの場合もあります</small></summary><div class="groups">' + few.map(card).join('') + '</div></details>' : '');
+  const fd = el.querySelector('.fewsym'); if (fd) fd.ontoggle = () => { S.fewOpen = fd.open; };
+  function card(g) {
+    const gi = S.ginfo[g];
     const l = p.groups[g], sym = symOf(g), ws = wsOf(g);
     const wsl = !p.flat ? '' : ws !== sym ? '<div class="ws">裏段では → <img alt="" src="' + symURL(ws) + '"><b>' + esc(nameOf(ws)) + '</b></div>' : '<div class="ws">裏段でも同じ</div>';
     const see = '<button class="btn ghost" data-see>' + (S.selG === g ? '場所を隠す' : '場所を見る') + '</button>';
@@ -1224,8 +1315,9 @@ function renderGroups() {
       esc(nameOf(sym)) + (l.ok ? '' : '？') + (!l.ok && gi.learned && gi.learned === sym ? '<small class="lrn">前に選んだ記号</small>' : '') + '</div>' + wsl + '<div class="acts">' +
       (l.ok ? '<button class="btn" data-change>変更</button>' : '<button class="btn pri" data-ok>✓ これでOK</button><button class="btn" data-change>ちがう</button>') +
       '<button class="btn ghost" data-see>' + (S.selG === g ? '場所を隠す' : '場所を見る') + '</button></div></div></div>';
-  }).join('');
+  }
   el.querySelectorAll('[data-thumb]').forEach(sp => sp.replaceWith(groupThumb(+sp.dataset.thumb, 64)));
+  renderAutoSyms();
 }
 function pickSym(g, forWs) {
   const p = S.p, l = p.groups[g], cur = forWs ? l.wsSym : symOf(g);
@@ -1382,9 +1474,22 @@ function matchLearned(gi) {
 }
 function guessL(gi, st) {
   const r = Vision.guess(gi, craft(), S.T, st || styleOf()); if (!gi || !gi.count) return r;
-  const m = matchLearned(gi); gi.learned = m || null;
+  const m = matchLearned(gi); gi.learned = m || null; gi.gd = r.d; gi.gm = r.m;
   return m ? [m, ...r.filter(x => x !== m)] : r;
 }
+// 推測に自信があるか（かんたん設定で「確かめてほしい記号」を選ぶ）
+function sureOf(g) {
+  const p = S.p, gi = S.ginfo && S.ginfo[g], l = p.groups[g]; if (!gi || !gi.count || !l) return true;
+  if (l.ok) return true;
+  if (gi.blank && !gi.nocell && craft() === 'knit') return false;
+  if (gi.nocell || gi.blank) return true;
+  if (gi.learned && gi.learned === symOf(g)) return true;
+  if (gi.gd === undefined) { const r = Vision.guess(gi, craft(), S.T, styleOf()); gi.gd = r.d; gi.gm = r.m; }
+  if (symOf(g) !== (l.guess || [])[0]) return true;
+  if (gi.span) return !!(gi.decScore && gi.decScore[0] < 0.3 && gi.decScore[0] < gi.decScore[1] * 0.6);
+  return gi.gd != null && gi.gd <= 0.1 && gi.gm >= 0.04;
+}
+const unsureList = () => !S.ginfo || S.p.kind === 'round' ? [] : S.ginfo.map((gi, k) => k).filter(k => S.ginfo[k].count && !sureOf(k));
 const prefGet = k => { try { return localStorage.getItem(k); } catch (e) { return S['pref_' + k] || null; } };
 const prefSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { S['pref_' + k] = v; } };
 function setFocus(on, quiet) {
@@ -1745,7 +1850,11 @@ $('#b-menu').onclick = () => {
     ['setup', '設定をやり直す', '範囲・マス目・編み方'],
     ['name', '作品名を変える', p.name]
   ];
-  const sh = openSheet('<h3>メニュー</h3>' + items.map(([k, t, s, on]) => '<button class="mi" data-m="' + k + '"' + (on !== undefined ? ' role="switch" aria-checked="' + !!on + '"' : '') + '><span class="t">' + esc(t) + (s ? '<small>' + esc(s) + '</small>' : '') + '</span>' + (on !== undefined ? sw() : '') + '</button>').join(''));
+  // よく使うものから、3つのまとまりに分けて並べる
+  const GR = [['編みながら', ['memo', 'ctr', 'focus', 'goto', 'mark']], ['表示と操作', ['wake', 'sound', 'keys', 'swapc', 'mirror']], ['この作品', ['log', 'backup', 'seq', 'sym', 'setup', 'swap', 'from', 'name']]];
+  const used = new Set(GR.flatMap(g => g[1])); GR[2][1].push(...items.map(i => i[0]).filter(k => !used.has(k)));
+  const byK = new Map(items.map(i => [i[0], i])), mrow = ([k, t, s, on]) => '<button class="mi" data-m="' + k + '"' + (on !== undefined ? ' role="switch" aria-checked="' + !!on + '"' : '') + '><span class="t">' + esc(t) + (s ? '<small>' + esc(s) + '</small>' : '') + '</span>' + (on !== undefined ? sw() : '') + '</button>';
+  const sh = openSheet('<h3>メニュー</h3>' + GR.map(([h, ks]) => { const r = ks.filter(k => byK.has(k)).map(k => mrow(byK.get(k))).join(''); return r ? '<div class="mh">' + h + '</div>' + r : ''; }).join(''));
   sh.onclick = async e => {
     const m = e.target.closest('[data-m]'); if (!m) return; const k = m.dataset.m;
     if (k === 'sound') { prefSet('amizu-sound', soundOn() ? '0' : '1'); m.setAttribute('aria-checked', soundOn()); if (soundOn()) beep('step'); return; }

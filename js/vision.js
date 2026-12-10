@@ -1082,7 +1082,9 @@ window.Vision = (() => {
       sc.push([dd, d.k]);
     }
     sc.sort((a, b) => a[0] - b[0]);
-    return sc.slice(0, 3).map(s => s[1]);
+    const out = sc.slice(0, 3).map(s => s[1]);
+    out.d = sc.length ? sc[0][0] : 1; out.m = sc.length > 1 ? sc[1][0] - sc[0][0] : 1;
+    return out;
   }
   function groupDist(a, b) {
     if (!!a.nocell !== !!b.nocell || (a.span || 0) !== (b.span || 0)) return 1;
