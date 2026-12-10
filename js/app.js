@@ -760,6 +760,7 @@ function renderSetup() {
       S.auto ? '罫線から自動で読み取りました。重ねた線がマス目とずれていないか確認してください。ずれていたら、黄色い丸で四隅を合わせます。' :
         'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。' +
         '<br>マス目のない記号図（かぎ針の記号図など）は、記号を自動では読めません。「段だけで使う」を押すと、段の帯と段数の管理だけで使えます。') + '</p>' +
+    '<div id="s-lowconf"></div>' +
     '<div class="stage" id="g-stage"><canvas id="g-cv"></canvas></div>' +
     '<div class="steppers">' + (round ? stepper('st-rows', '段数', p.round.rows) : stepper('st-rows', '段数', p.grid.rows) + stepper('st-cols', '目数', p.grid.cols)) + '</div>' +
     '<div class="bar">' + (round ? '' : '<button class="btn" id="s-redetect">自動で読み取り直す</button>') + (!round && !S.auto && p.grid.cols > 1 ? '<button class="btn" id="s-rowsonly">段だけで使う</button>' : '') +
@@ -998,8 +999,22 @@ function spanFix(sp) {
     save(); drawStage(); renderGroups(); renderPreview(); updateGoNote();
   };
 }
+// 自動で見つけたマス目が怪しいとき（小さすぎる・1マスだけのまとまりばかり）
+function lowConfidence() {
+  const p = S.p, g = p.grid; if (!g || !S.auto || RND(p) || !S.ginfo || g.cols <= 1) return false;
+  const gs = S.ginfo.filter(x => x && x.count && !x.blank), single = gs.filter(x => x.count === 1).length;
+  const cells = g.rows * g.cols, none = S.ginfo.filter(x => x && x.nocell).reduce((a, x) => a + x.count, 0);
+  // 記号のあるマスの半分以上が、どの記号にも似ていない
+  const odd = S.ginfo.reduce((a, x, k) => a + (x && x.count && !x.blank && !x.span && ((p.groups[k] || {}).guess || [])[0] === 'none' ? x.count : 0), 0);
+  return g.rows <= 3 || g.cols <= 3 || cells < 40 || (cells < 400 && gs.length >= 8 && single * 2 >= gs.length) ||
+    none > cells * 0.7 || odd > cells * 0.5 || (gs.length >= 10 && gs.length > cells * 0.04);
+}
+function renderLowConf() {
+  const el = $('#s-lowconf'); if (!el) return;
+  el.innerHTML = lowConfidence() ? '<div class="sq-warn" style="margin:8px 0"><b>マス目がずれているか、マス目のない図かもしれません。</b>重ねた線と編み図のマス目を見比べてください。かぎ針の記号図などマス目のない図なら、「段だけで使う」で段の管理だけに使えます。<div class="bar" style="margin-top:6px"><button class="btn" id="s-rowsonly">段だけで使う</button></div></div>' : '';
+}
 function renderGroups() {
-  const p = S.p, el = $('#g-list'); if (!el || !S.ginfo) return;
+  const p = S.p, el = $('#g-list'); renderLowConf(); if (!el || !S.ginfo) return;
   const order = S.ginfo.map((_, g) => g).sort((a, b) => (S.ginfo[b].blank && !S.ginfo[b].nocell) - (S.ginfo[a].blank && !S.ginfo[a].nocell));
   const cn = colorNames(p), sw = g => p.groups[g] && p.groups[g].color ? '<i class="csw" style="background:' + hexOf(p.groups[g].color) + '"></i>' : '';
   el.innerHTML = order.map(g => {

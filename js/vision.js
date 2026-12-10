@@ -188,7 +188,12 @@ window.Vision = (() => {
         for (let side = 0; side < 4; side++) {
           for (let guard = 0; guard < 200; guard++) {
             const A = side < 2 ? vs : hs, B = side < 2 ? hs : vs, P = (A.b - A.a) / A.count, nx = side % 2 ? A.b + P : A.a - P;
-            if (cov(nx, B.a, B.b, side < 2) < 0.75) break;
+            if (cov(nx, B.a, B.b, side < 2) < 0.75) {
+              // 色の付いたマスでは中の罫線が薄い。1つ外にはっきりした枠線があれば、2マス分広げる
+              const nx2 = side % 2 ? nx + P : nx - P;
+              if (guard < 199 && cov(nx, B.a, B.b, side < 2) >= 0.1 && cov(nx2, B.a, B.b, side < 2) >= 0.9 && (side >= 2 || cov(side % 2 ? nx2 + P : nx2 - P, B.a, B.b, side < 2) < 0.3)) { if (side % 2) A.b = nx2; else A.a = nx2; A.count += 2; continue; }
+              break;
+            }
             if (side % 2) A.b = nx; else A.a = nx; A.count++;
           }
         }
@@ -384,10 +389,14 @@ window.Vision = (() => {
       const inset = 0.16, sx = ox + c * cw + cw * inset, sy = oy + r * chh + chh * inset;
       const bits = sample(sx, sy, ox + (c + 1) * cw - cw * inset, oy + (r + 1) * chh - chh * inset, N, N);
       // 端に沿って端から端まで続く線は罫線の写り込みなので消す
-      for (const j of [0, 1, 2, N - 3, N - 2, N - 1]) {
-        let rs = 0, cs = 0; for (let i = 0; i < N; i++) { rs += bits[j * N + i]; cs += bits[i * N + j]; }
-        if (rs >= N * 0.8) for (let i = 0; i < N; i++) bits[j * N + i] = 0;
-        if (cs >= N * 0.8) for (let i = 0; i < N; i++) bits[i * N + j] = 0;
+      // 端のすぐ近くは8割、少し内側（太い枠線やマス目のずれ）は端から端までほぼ切れずに続くものだけ
+      const band = Math.round(N * 0.3);
+      for (let j = 0; j < N; j++) {
+        const edge = j <= 2 || j >= N - 3; if (!edge && j >= band && j < N - band) continue;
+        let rs = 0, cs = 0, rr = 0, cr = 0, rb = 0, cb = 0;
+        for (let i = 0; i < N; i++) { const a1 = bits[j * N + i], b1 = bits[i * N + j]; rs += a1; cs += b1; rr = a1 ? rr + 1 : 0; cr = b1 ? cr + 1 : 0; if (rr > rb) rb = rr; if (cr > cb) cb = cr; }
+        if (edge ? rs >= N * 0.8 : rb >= N * 0.92) for (let i = 0; i < N; i++) bits[j * N + i] = 0;
+        if (edge ? cs >= N * 0.8 : cb >= N * 0.92) for (let i = 0; i < N; i++) bits[i * N + j] = 0;
       }
       let cnt = 0, mx = 0, my = 0; for (let k = 0; k < N * N; k++) if (bits[k]) { cnt++; mx += k % N; my += (k / N) | 0; }
       let blank = cnt < N * N * 0.02;
@@ -397,7 +406,7 @@ window.Vision = (() => {
         nocell = hline(oy + r * chh, xa, xb) < 0.3 && hline(oy + (r + 1) * chh, xa, xb) < 0.3;
       } else {
         // マス目が少しずれていても比べられるよう、記号を中央に寄せる
-        const dx = clampI(Math.round((N - 1) / 2 - mx / cnt), -4, 4), dy = clampI(Math.round((N - 1) / 2 - my / cnt), -4, 4);
+        const dx = clampI(Math.round((N - 1) / 2 - mx / cnt), -7, 7), dy = clampI(Math.round((N - 1) / 2 - my / cnt), -7, 7);
         if (dx || dy) { al = new Uint8Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (bits[y * N + x]) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < N && ny < N) al[ny * N + nx] = 1; } cnt = 0; for (const b of al) cnt += b; }
       }
       const fi = r * g.cols + c, fc = pal.cls[fi];
@@ -451,7 +460,7 @@ window.Vision = (() => {
         tLoc = Math.min(tD, Math.min(fl(ia), fl(ib)) - 45);
         const xb = ox + (c + 1) * cw, gap = Math.max(0.05 * cw, 2), la = Math.round(xb - Math.max(0.15 * cw, gap + 2)), lb = Math.round(xb - gap), ra = Math.round(xb + gap), rb = Math.round(xb + Math.max(0.15 * cw, gap + 2));
         let ok = false;
-        const my = Math.max(0.16 * chh, 5); for (let y = Math.round(oy + r * chh + my); y <= oy + (r + 1) * chh - my && !ok; y++) ok = through(la, lb, y) && through(ra, rb, y);
+        const my = Math.max(0.16 * chh, 5); for (let y = Math.round(oy + r * chh + my); y <= oy + (r + 1) * chh - my && !ok; y++) ok = through(la, lb, y) && through(ra, rb, y) && !through(Math.round(ox + c * cw + cw * 0.08), Math.round(ox + (c + 2) * cw - cw * 0.08), y); // 2マスの端から端まで続く横線は罫線（太い区切り線）
         conn.push(ok);
       }
       for (let c = 0; c < g.cols;) {
@@ -532,7 +541,9 @@ window.Vision = (() => {
   }
   function normStroke(b) {
     let n = 0; for (const v of b) n += v; if (!n) return { bits: b, dil: dilate(b), cnt: 0 };
-    const t = thin(b); let cnt = 0; for (const v of t) cnt += v;
+    let t = thin(b), cnt = 0; for (const v of t) cnt += v;
+    // 2画素の太さの線は、細くすると丸ごと消えることがある。そのときは一度太らせてから細くする
+    if (n >= 6 && cnt < Math.max(3, n * 0.15)) { const t2 = thin(dilate(b)); let c2 = 0; for (const v of t2) c2 += v; if (c2 > cnt) { t = t2; cnt = c2; } }
     return { bits: t, dil: dilate(t), cnt };
   }
   function dilateWH(b, W2, H2) {
@@ -553,6 +564,14 @@ window.Vision = (() => {
     for (const f of list) for (let k = 0; k < sum.length; k++) sum[k] += f.bits[k];
     const bits = new Uint8Array(W2 * H2); let cnt = 0;
     for (let k = 0; k < sum.length; k++) if (sum[k] * 2 >= list.length) { bits[k] = 1; cnt++; }
+    // 細い線が1画素ずつずれていると、多数決で線が消える。そのときは仲間の中でいちばん典型的な1つを代表にする
+    const cs = list.map(f => f.cnt || 0).sort((a, b) => a - b), med = cs[cs.length >> 1];
+    if (list.length >= 2 && cnt < med * 0.5) {
+      const pool = list.length > 40 ? list.filter((_, i) => i % Math.ceil(list.length / 40) === 0) : list;
+      let best = pool[0], bd = 1e9;
+      for (const f of pool) { if (!f.dil) continue; let d = 0; for (const g of pool) if (g.dil) d += dist2(f, g); if (d < bd) { bd = d; best = f; } }
+      return { bits: best.bits, dil: best.dil || dilateWH(best.bits, W2, H2), cnt: best.cnt, w: W2, h: H2 };
+    }
     return { bits, dil: dilateWH(bits, W2, H2), cnt, w: W2, h: H2 };
   }
   function mirror(f) {
