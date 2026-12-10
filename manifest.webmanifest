@@ -1,0 +1,30 @@
+{
+ "name": "編み図ナビ",
+ "short_name": "編み図ナビ",
+ "description": "編み図のPDFや写真に段マーカーの帯を出す段数カウンター。裏段は編む目に置き換えて表示します。",
+ "lang": "ja",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#22357a",
+ "theme_color": "#22357a",
+ "icons": [
+  {
+   "src": "icons/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icons/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "icons/maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
