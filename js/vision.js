@@ -134,7 +134,7 @@ window.Vision = (() => {
   }
 
   /* ---- マス目の自動検出 ---- */
-  function lineSet(bin, W, H, horiz, wob) {
+  function lineSet(bin, W, H, horiz, wob, rawOnly) {
     const L = horiz ? H : W, M = horiz ? W : H, gap = 3, out = [];
     for (let i = 0; i < L; i++) {
       let bs = 0, be = -1, cs = -1, last = -9;
@@ -159,6 +159,7 @@ window.Vision = (() => {
       else merged.push({ sum: r.i, n: 1, last: r.i, s: r.s, e: r.e });
     }
     const lines = merged.map(m => ({ p: m.sum / m.n, s: m.s, e: m.e }));
+    if (rawOnly) return lines;
     // 同じ長さの線の集まり（＝1つの表）ごとに調べる。ページ全体の薄い方眼と、小さな編み図が両方あっても見落とさない
     const fams = [], used = new Set();
     const ov = (a, b) => (Math.min(a.e, b.e) - Math.max(a.s, b.s)) / Math.max(a.e - a.s, b.e - b.s) >= 0.9;
@@ -214,13 +215,9 @@ window.Vision = (() => {
     return blocks;
     }
   }
-  function detectGrid(src, photo) {
-    const { c, s } = scaled(src, 1400), W = c.width, H = c.height;
-    const L = lumOf(c.getContext('2d').getImageData(0, 0, W, H).data);
-    const t = Math.min(otsu(L), 200);
-    // 罫線は「上下（左右）より細く濃い」線として探す。色で塗ったマス（編み込み模様）の中の罫線も見つかる
-    const binH = new Uint8Array(L.length), binV = new Uint8Array(L.length);
-    const at = (x, y) => L[y * W + x];
+  /* 罫線は「上下（左右）より細く濃い」線として探す。色で塗ったマス（編み込み模様）の中の罫線も見つかる */
+  function ridgeBins(L, W, H) {
+    const t = Math.min(otsu(L), 200), binH = new Uint8Array(L.length), binV = new Uint8Array(L.length), at = (x, y) => L[y * W + x];
     for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
       const v = at(x, y); if (v >= 235) continue; const dark = v < t;
       const rh = v <= Math.min(at(x, y - 2), at(x, y + 2)) - 18 || v <= Math.min(at(x, y - 3), at(x, y + 3)) - 18;
@@ -230,6 +227,52 @@ window.Vision = (() => {
       if (rh || (dark && paperH)) binH[y * W + x] = 1;
       if (rv || (dark && paperV)) binV[y * W + x] = 1;
     }
+    return { binH, binV, t };
+  }
+  /* 画像の中の罫線の一覧（画像の座標）。手で四隅を合わせるときの「吸い付き」と、囲んだ中の数え直しに使う */
+  function lineMap(src, photo) {
+    const { c, s } = scaled(src, 1800), W = c.width, H = c.height, L = lumOf(c.getContext('2d').getImageData(0, 0, W, H).data);
+    const { binH, binV } = ridgeBins(L, W, H), f = l => ({ p: l.p / s, s: l.s / s, e: l.e / s });
+    return { h: lineSet(binH, W, H, true, photo, true).map(f), v: lineSet(binV, W, H, false, photo, true).map(f) };
+  }
+  /* なぞって囲んだ四角を、図のいちばん外側の罫線に合わせる。なぞった線は半マスほどずれてもよい */
+  function fitBox(lines, box) {
+    const side = (ls, a0, a1, b0, b1) => {
+      // 同じ位置の線（途中で切れた線）はつないで、囲んだ範囲のどれだけを覆うかで見る
+      const span = b1 - b0, srt = ls.filter(l => l.e > b0 && l.s < b1).sort((x, y) => x.p - y.p), cl = [];
+      for (const l of srt) { const c = cl[cl.length - 1]; if (c && l.p - c.p1 <= 2.5) { c.p1 = l.p; c.ps.push(l.p); c.seg.push([Math.max(l.s, b0), Math.min(l.e, b1)]); } else cl.push({ p1: l.p, ps: [l.p], seg: [[Math.max(l.s, b0), Math.min(l.e, b1)]] }); }
+      const ps = [], allp = cl.map(c => c.ps.reduce((x, y) => x + y, 0) / c.ps.length);
+      for (const c of cl) { c.seg.sort((x, y) => x[0] - y[0]); let cov = 0, cs = -1e9, ce = -1e9; for (const [s0, e0] of c.seg) { if (s0 > ce) { cov += Math.max(0, ce - cs); cs = s0; ce = e0; } else ce = Math.max(ce, e0); } cov += Math.max(0, ce - cs);
+        if (cov >= span * 0.35) ps.push(c.ps.reduce((x, y) => x + y, 0) / c.ps.length); }
+      const d = []; for (let i = 1; i < ps.length; i++) if (ps[i] - ps[i - 1] > 3) d.push(ps[i] - ps[i - 1]);
+      const base = d.length ? d.sort((x, y) => x - y)[Math.floor(d.length * 0.3)] : 0, m = base ? base * 0.85 : 0;
+      // なぞった線にいちばん近い罫線（ずれは1マス弱まで）
+      const nearest = (v, list, mm) => { let best = null, bd = mm; for (const p of list) { const dd = Math.abs(p - v); if (dd <= bd) { bd = dd; best = p; } } return best; };
+      // 長い罫線がなければ（階段状の端や、波線で切れた段）、短い線でも近ければ合わせる
+      const pick = v => nearest(v, ps, m) ?? nearest(v, allp, m * 0.6) ?? v;
+      const lo = pick(a0), hi = pick(a1); if (hi - lo < 3) return null;
+      return [lo, hi];
+    };
+    const y = side(lines.h, box.y0, box.y1, box.x0, box.x1), x = side(lines.v, box.x0, box.x1, box.y0, box.y1);
+    return { x0: x ? x[0] : box.x0, x1: x ? x[1] : box.x1, y0: y ? y[0] : box.y0, y1: y ? y[1] : box.y1, hit: !!(x || y) };
+  }
+  /* 囲んだ範囲の中の罫線の間隔から、段数・目数を数える。戻り値 { rows, cols }（数えられなければ 0） */
+  function countIn(lines, box) {
+    const one = (ls, a0, a1, b0, b1) => {
+      const span = b1 - b0, pos = ls.filter(l => l.p >= a0 - 3 && l.p <= a1 + 3 && Math.min(l.e, b1) - Math.max(l.s, b0) >= span * 0.6).map(l => l.p).sort((x, y) => x - y);
+      const q = []; for (const p of pos) { if (q.length && p - q[q.length - 1] < 3) q[q.length - 1] = (q[q.length - 1] + p) / 2; else q.push(p); }
+      const d = []; for (let i = 1; i < q.length; i++) d.push(q[i] - q[i - 1]); if (d.length < 2) return 0;
+      const sd = d.slice().sort((x, y) => x - y), qq = sd[Math.floor(sd.length * 0.25)], small = sd.filter(x => x < qq * 1.5), med = small[small.length >> 1];
+      const near1 = small.filter(x => Math.abs(x - med) <= Math.max(1.5, med * 0.12)), base = near1.reduce((a, b) => a + b, 0) / near1.length;
+      return base >= 4 ? Math.max(1, Math.round((a1 - a0) / base)) : 0;
+    };
+    return { rows: one(lines.h, box.y0, box.y1, box.x0, box.x1), cols: one(lines.v, box.x0, box.x1, box.y0, box.y1) };
+  }
+  function detectGrid(src, photo) {
+    const { c, s } = scaled(src, 1400), W = c.width, H = c.height;
+    const L = lumOf(c.getContext('2d').getImageData(0, 0, W, H).data);
+    const { binH, binV, t } = ridgeBins(L, W, H);
+    const at = (x, y) => L[y * W + x];
     const h = lineSet(binH, W, H, true, photo), v = lineSet(binV, W, H, false, photo);
     if (!h || !v) return null;
     const all = [];
@@ -1058,5 +1101,5 @@ window.Vision = (() => {
     const A = mk(a), B = mk(b); if (Math.max(A.cnt, B.cnt) > 1.8 * Math.min(A.cnt, B.cnt) + 4) return 1;
     return dist2(A, B);
   }
-  return { crochetScan, crochetCluster, repair, rectify, sig, sigDist, deskew, skewAngle, crossTop, detectGrid, findCorners, warp, enhance, cellFeatures, cluster, regroup, consistent, templates, guess, groupDist, canvasOf, scaled, otsu, lumOf };
+  return { lineMap, countIn, fitBox, crochetScan, crochetCluster, repair, rectify, sig, sigDist, deskew, skewAngle, crossTop, detectGrid, findCorners, warp, enhance, cellFeatures, cluster, regroup, consistent, templates, guess, groupDist, canvasOf, scaled, otsu, lumOf };
 })();

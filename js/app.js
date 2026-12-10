@@ -481,9 +481,9 @@ async function sourceCanvas(p) {
 
 /* ================= ハンドルと拡大鏡 ================= */
 let loupeEl = null;
-function loupe(src, cx, cy, sx, sy) {
+function loupe(src, cx, cy, sx, sy, snap) {
   if (!loupeEl) { loupeEl = document.createElement('canvas'); loupeEl.className = 'loupe'; document.body.appendChild(loupeEl); }
-  const d = dpr(), z = 2.6, W = 128; loupeEl.width = loupeEl.height = W * d; loupeEl.style.display = 'block';
+  const d = dpr(), z = 3.4, W = 150; loupeEl.width = loupeEl.height = W * d; loupeEl.style.display = 'block'; loupeEl.classList.toggle('snap', !!snap);
   loupeEl.style.left = clamp(cx - W / 2, 4, innerWidth - W - 4) + 'px'; loupeEl.style.top = (cy - W - 44 < 4 ? cy + 44 : cy - W - 44) + 'px';
   const x = loupeEl.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W * d, W * d);
   const k = src.width / src.getBoundingClientRect().width, sw = W / z * k;
@@ -495,27 +495,123 @@ function handles(stage, o) {
   stage.querySelectorAll('.hd').forEach(h => h.remove());
   let kt = 0;
   const els = o.pts().map((_, i) => {
-    const h = document.createElement('div'); h.className = 'hd'; h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-label', o.labels[i] + '（矢印キーで動かせます）');
+    const h = document.createElement('div'); h.className = 'hd' + (o.kinds && o.kinds[i] ? ' ' + o.kinds[i] : ''); h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-label', o.labels[i] + '（矢印キーで動かせます）');
     stage.appendChild(h);
     h.addEventListener('pointerdown', e => {
-      e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId);
+      e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId); o.start && o.start(i);
       const r0 = stage.getBoundingClientRect(), c0 = o.toCss(o.pts()[i]), offX = e.clientX - r0.left - c0[0], offY = e.clientY - r0.top - c0[1];
       const move = ev => {
         const r = stage.getBoundingClientRect(), x = clamp(ev.clientX - r.left - offX, 0, r.width), y = clamp(ev.clientY - r.top - offY, 0, r.height);
-        o.set(i, o.fromCss(x, y)); place(); o.redraw(); loupe(stage.querySelector('canvas'), ev.clientX, ev.clientY, x, y);
+        o.set(i, o.fromCss(x, y)); place(); o.redraw(); loupe(stage.querySelector('canvas'), ev.clientX, ev.clientY, x, y, o.snapHint && o.snapHint(i));
       };
       const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); hideLoupe(); o.end && o.end(); };
       h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
     });
     h.addEventListener('keydown', e => {
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return;
-      e.preventDefault(); const c = o.toCss(o.pts()[i]); o.set(i, o.fromCss(c[0] + d[0] * 2, c[1] + d[1] * 2)); place(); o.redraw();
-      clearTimeout(kt); kt = setTimeout(() => o.end && o.end(), 500);
+      e.preventDefault(); o.start && !kt && o.start(i); const c = o.toCss(o.pts()[i]); o.set(i, o.fromCss(c[0] + d[0] * 2, c[1] + d[1] * 2)); place(); o.redraw();
+      clearTimeout(kt); kt = setTimeout(() => { kt = 0; o.end && o.end(true); }, 500);
     });
     return h;
   });
   function place() { o.pts().forEach((pt, i) => { const [x, y] = o.toCss(pt); els[i].style.left = x + 'px'; els[i].style.top = y + 'px'; }); }
   place(); return place;
+}
+
+/* ================= 範囲を手で合わせる ================= */
+/* 罫線の一覧（画像ごとに1回だけ計算） */
+function gridLines() {
+  if (!S.lines || S.lines.img !== S.img) S.lines = { img: S.img, m: Vision.lineMap(baseCanvas(), S.p.src.type === 'image') };
+  return S.lines.m;
+}
+/* 近くの罫線に吸い付く。ax: 'x'|'y'|'xy'。tol は画像の画素 */
+function snapTo(x, y, ax, tol) {
+  if (S.p.snap === false) return { x, y, hit: false };
+  const L = gridLines(); let bx = null, by = null, dx = tol, dy = tol;
+  if (ax.includes('x')) for (const l of L.v) { const d = Math.abs(l.p - x); if (d < dx && y >= l.s - tol * 2 && y <= l.e + tol * 2) { dx = d; bx = l.p; } }
+  if (ax.includes('y')) for (const l of L.h) { const d = Math.abs(l.p - y); if (d < dy && x >= l.s - tol * 2 && x <= l.e + tol * 2) { dy = d; by = l.p; } }
+  return { x: bx ?? x, y: by ?? y, hit: bx != null || by != null, hx: bx != null, hy: by != null };
+}
+const snapTol = () => { const g = S.p && S.p.grid, cell = g ? Math.min((g.x1 - g.x0) / g.cols, (g.y1 - g.y0) / g.rows) : 1e9; return Math.min(16 / (S.k || 1), Math.max(3, cell * 0.4)); };
+/* 範囲の変更を覚えて、取り消せるようにする */
+function pushHist() {
+  const g = S.p.grid; S.gh = S.gh || [];
+  S.gh.push({ x0: g.x0, y0: g.y0, x1: g.x1, y1: g.y1, rows: g.rows, cols: g.cols }); if (S.gh.length > 20) S.gh.shift();
+}
+function undoRange() {
+  const h = (S.gh || []).pop(); if (!h) return;
+  Object.assign(S.p.grid, h); delete S.p.grid.ys; S.selG = -1; renderAdjust(); drawStage(); renderSteppers(); gridChanged();
+}
+function renderSteppers() { const r = $('#st-rows'), c = $('#st-cols'); if (r) r.value = S.p.grid.rows; if (c) c.value = S.p.grid.cols; }
+/* 囲んだ範囲の中の罫線を数えて、段数・目数を入れる（数を手で入れたときはそのまま） */
+function recount(quiet) {
+  const p = S.p, g = p.grid; if (p.manualCount || p.kind === 'round') return false;
+  const n = Vision.countIn(gridLines(), g); if (!n.rows || !n.cols) return false;
+  if (n.rows === g.rows && n.cols === g.cols) return false;
+  pushHist(); g.rows = n.rows; g.cols = n.cols; delete g.ys; renderSteppers();
+  if (!quiet) toast('囲んだ中を数えて、段数' + n.rows + '・目数' + n.cols + 'にしました', { ms: 6000, undoFn: undoRange, label: '数を戻す' });
+  return true;
+}
+/* 範囲を手で変えたあと：吸い付き・数え直し・記号のまとめ直し */
+function rangeDone(moved) {
+  const g = S.p.grid; if (g.x0 > g.x1) [g.x0, g.x1] = [g.x1, g.x0]; if (g.y0 > g.y1) [g.y0, g.y1] = [g.y1, g.y0];
+  delete g.ys; recount(); S.selG = -1; renderAdjust(); gridChanged();
+}
+const CORNER = ['左上の角', '右上の角', '右下の角', '左下の角'];
+const cornerPt = (g, i) => [i === 0 || i === 3 ? g.x0 : g.x1, i < 2 ? g.y0 : g.y1];
+function setCorner(g, i, x, y) { if (i === 0 || i === 3) g.x0 = x; else g.x1 = x; if (i < 2) g.y0 = y; else g.y1 = y; }
+/* 角を拡大して合わせるモードと、なぞって囲むモードの操作盤 */
+function renderAdjust() {
+  const el0 = $('#s-adj'), p = S.p, el = el0 && { set innerHTML(h) { if (el0._h !== h) { el0._h = h; el0.innerHTML = h; } } }; if (!el0 || p.kind === 'round') { if (el0) el0.innerHTML = ''; return; }
+  const undo = (S.gh || []).length ? '<button class="btn ghost" id="a-undo">取り消す</button>' : '';
+  if (S.cm >= 0) {
+    const g = p.grid, [x, y] = cornerPt(g, S.cm), sn = snapTo(x, y, 'xy', 0.75);
+    el.innerHTML = '<div class="adj"><div class="adj-h"><b>' + CORNER[S.cm] + '</b>（' + (S.cm + 1) + '/4）<span class="adj-st' + (sn.hx && sn.hy ? ' ok' : '') + '">' + (sn.hx && sn.hy ? '罫線にぴったり' : '罫線の交わる所をタップするか、丸を動かしてください') + '</span></div>' +
+      '<div class="adj-row"><button class="btn" id="a-prev">◀ 前の角</button><div class="nudge" role="group" aria-label="1画素ずつ動かす">' +
+      [['←', -1, 0, '左へ'], ['↑', 0, -1, '上へ'], ['↓', 0, 1, '下へ'], ['→', 1, 0, '右へ']].map(([t, dx, dy, l]) => '<button class="btn ghost" data-nx="' + dx + '" data-ny="' + dy + '" aria-label="' + l + '1画素">' + t + '</button>').join('') +
+      '</div><button class="btn" id="a-next">次の角 ▶</button></div><div class="bar">' + undo + '<button class="btn pri" id="a-done">完了</button></div></div>';
+    return;
+  }
+  if (S.trace) { el.innerHTML = '<div class="adj"><div class="adj-h"><b>なぞって囲む</b><span class="adj-st">編み図の左上から右下へ、指で斜めになぞってください</span></div><div class="bar"><button class="btn ghost" id="a-tcancel">やめる</button></div></div>'; return; }
+  el.innerHTML = '<div class="bar adj-bar"><button class="btn" id="a-corner">角を拡大して合わせる</button><button class="btn ghost" id="a-trace">なぞって囲む</button>' + undo + (S.zoom ? '<button class="btn ghost" id="a-unzoom">拡大を戻す</button>' : '') +
+    '<label class="chk"><input type="checkbox" id="a-snap"' + (p.snap === false ? '' : ' checked') + '> 罫線に吸い付く</label></div>' +
+    (p.manualCount ? '<p class="tip">段数・目数は手で入れた数のままにしています。<button class="btn ghost" id="a-auto">囲んだ中を数え直す</button></p>' : '');
+}
+/* 設定画面の図：2本指で拡大・移動、角のモードでのタップ、なぞって囲む */
+function stageGestures() {
+  const cv = $('#g-cv'); if (!cv || cv.dataset.gs) return; cv.dataset.gs = '1';
+  const P = new Map(); let pin = null, tr = null;
+  const img = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / S.k + S.vr.x, (e.clientY - r.top) / S.k + S.vr.y]; };
+  cv.addEventListener('pointerdown', e => {
+    P.set(e.pointerId, [e.clientX, e.clientY]);
+    if (P.size === 2) { tr = null; S.tracing = null; const [a, b] = [...P.values()]; pin = { d0: Math.hypot(a[0] - b[0], a[1] - b[1]), vr: { ...S.vr }, k: S.k, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return; }
+    if (S.trace && S.p.kind !== 'round') { cv.setPointerCapture(e.pointerId); tr = img(e); S.tracing = [tr, tr]; }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!P.has(e.pointerId)) return; P.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pin && P.size >= 2) {
+      const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), f = clamp(d / pin.d0, 0.2, 12), r = cv.getBoundingClientRect();
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], W = S.img.naturalWidth, H = S.img.naturalHeight;
+      const cx = (pin.m[0] - r.left) / pin.k + pin.vr.x, cy = (pin.m[1] - r.top) / pin.k + pin.vr.y, w = clamp(pin.vr.w / f, 20, W), h = w * pin.vr.h / pin.vr.w;
+      S.zoom = { x: cx - (m[0] - r.left) / (pin.k * f), y: cy - (m[1] - r.top) / (pin.k * f), w, h }; S.zoomK = pin.k * f; drawStage(); return;
+    }
+    if (tr) { S.tracing = [tr, img(e)]; drawStage(); }
+  });
+  const up = e => {
+    P.delete(e.pointerId); if (P.size < 2 && pin) { pin = null; renderAdjust(); }
+    if (tr && S.tracing) {
+      const [[ax, ay], [bx, by]] = S.tracing; tr = null; S.tracing = null;
+      if (Math.abs(bx - ax) > 8 / S.k && Math.abs(by - ay) > 8 / S.k) {
+        pushHist(); const g = S.p.grid, box = { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
+        const f = S.p.snap === false ? box : Vision.fitBox(gridLines(), box); g.x0 = f.x0; g.y0 = f.y0; g.x1 = f.x1; g.y1 = f.y1; S.trace = false; S.zoom = null; drawStage(); rangeDone();
+      } else drawStage();
+    }
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+}
+/* 角のモード：図をタップした所へ角を動かす */
+function cornerTap(ix, iy) {
+  const g = S.p.grid; pushHist(); const sn = snapTo(ix, iy, 'xy', snapTol()); setCorner(g, S.cm, sn.x, sn.y); drawStage(); renderAdjust();
 }
 
 /* ================= 写真の補正 ================= */
@@ -632,6 +728,7 @@ function region(p, m = 0.04) {
 }
 function defaultGrid(w, h) { return { x0: w * 0.1, x1: w * 0.9, y0: h * 0.1, y1: h * 0.9, rows: 10, cols: 10 }; }
 async function openSetup(o) {
+  S.cm = -1; S.trace = false; S.tracing = null; S.zoom = null; S.gh = [];
   const p = S.p; show('setup'); busy('編み図を読み取っています…'); await frame();
   try {
     const bc = baseCanvas(); S.full = false; S.selG = -1;
@@ -771,7 +868,7 @@ function renderSetup() {
         'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。' +
         '<br>マス目のない記号図（かぎ針の記号図など）は、記号を自動では読めません。「段だけで使う」を押すと、段の帯と段数の管理だけで使えます。') + '</p>' +
     '<div id="s-lowconf"></div><div id="s-cro"></div>' +
-    '<div class="stage" id="g-stage"><canvas id="g-cv"></canvas></div>' +
+    '<div class="stage" id="g-stage"><canvas id="g-cv"></canvas></div><div id="s-adj"></div>' +
     '<div class="steppers">' + (round ? stepper('st-rows', '段数', p.round.rows) : stepper('st-rows', '段数', p.grid.rows) + stepper('st-cols', '目数', p.grid.cols)) + '</div>' +
     '<div class="bar">' + (round ? '' : '<button class="btn" id="s-redetect">自動で読み取り直す</button>') + (!round && !S.auto && p.grid.cols > 1 ? '<button class="btn" id="s-rowsonly">段だけで使う</button>' : '') +
     (!round && p.grid.alts && p.grid.alts.length > 1 ? '<button class="btn" id="s-alt">別の図のブロックを使う（' + (altIndex() + 1) + '/' + p.grid.alts.length + '）</button>' : '') +
@@ -787,7 +884,7 @@ function renderSetup() {
       '<div class="sec" id="s4"><h3><i>4</i>プレビュー</h3><div class="pv" id="pv"></div></div>') +
     '<div class="sec" id="s5"><h3><i>' + (round ? 3 : 5) + '</i>段の繰り返し</h3><p class="desc">図の一部を何回も繰り返して編むときは、編む順に登録します。全体の何段目かから、図のどの段を編むかを自動で対応させます。</p><div id="sq"></div></div>' +
     '<div class="sticky-go"><small id="go-note"></small><button class="btn pri" id="s-go" style="min-height:56px;font-size:17px">この内容で編みはじめる</button></div>';
-  $('#s-name').value = p.name;
+  $('#s-name').value = p.name; renderAdjust(); stageGestures();
   $('#s-name').oninput = e => { p.name = e.target.value.trim() || '編み図'; save(); };
   if (!round) $('#s-thr').value = p.thr;
   drawStage(); if (!round) { renderGroups(); renderPreview(); } renderSeq();
@@ -843,7 +940,12 @@ function drawStage() {
   const cv = $('#g-cv'), W = S.img.naturalWidth, H = S.img.naturalHeight;
   let vr = S.full ? { x: 0, y: 0, w: W, h: H } : region(p, 0.12);
   if (!S.full) { vr.x = Math.max(0, vr.x); vr.y = Math.max(0, vr.y); vr.w = Math.min(W - vr.x, vr.w); vr.h = Math.min(H - vr.y, vr.h); }
-  const maxW = stg.parentElement.clientWidth, maxH = Math.max(280, innerHeight * 0.66);
+  const maxW = stg.parentElement.clientWidth, cm0 = S.cm >= 0 && p.kind !== 'round', maxH = cm0 ? Math.max(220, Math.min(maxW, innerHeight * 0.42)) : Math.max(280, innerHeight * 0.66);
+  // 角のモード：その角のまわり（数マス分）を大きく表示する
+  const cmode = S.cm >= 0 && p.kind !== 'round' && p.grid;
+  if (cmode) { const g0 = p.grid, cell = Math.max((g0.x1 - g0.x0) / g0.cols, (g0.y1 - g0.y0) / g0.rows), side = clamp(cell * 4, 40, Math.max(W, H)), [qx, qy] = cornerPt(g0, S.cm), asp = maxH / maxW;
+    vr = { x: qx - side / 2, y: qy - side * asp / 2, w: side, h: side * asp }; }
+  else if (S.zoom) vr = { ...S.zoom };
   let k = Math.min(maxW / vr.w, maxH / vr.h);
   if (S.dragging && S.vr) { vr = S.vr; k = S.k; }
   const w = vr.w * k, h = vr.h * k, d = dpr(); S.vr = vr; S.k = k;
@@ -871,12 +973,29 @@ function drawStage() {
   for (let r = 1; r < g.rows; r++) { const [a, b] = tc(g.x0, rowTop(g, r)), [c2] = tc(g.x1, 0); x.moveTo(a, b); x.lineTo(c2, b); }
   for (let c = 1; c < g.cols; c++) { const [a, b] = tc(g.x0 + c * cw, g.y0), [, d2] = tc(0, g.y1); x.moveTo(a, b); x.lineTo(a, d2); }
   x.stroke();
-  const [ax, ay] = tc(g.x0, g.y0), [bx, by] = tc(g.x1, g.y1); x.lineWidth = 3; x.strokeStyle = '#22357a'; x.strokeRect(ax, ay, bx - ax, by - ay);
-  if (!S.dragging) handles(stg, {
-    pts: () => [[g.x0, g.y0], [g.x1, g.y0], [g.x1, g.y1], [g.x0, g.y1]], labels: ['左上の角', '右上の角', '右下の角', '左下の角'],
+  const [ax, ay] = tc(g.x0, g.y0), [bx, by] = tc(g.x1, g.y1); x.lineWidth = cmode ? 1.5 : 3; x.strokeStyle = '#22357a'; x.strokeRect(ax, ay, bx - ax, by - ay);
+  if (S.tracing) { const [[a1, b1], [a2, b2]] = S.tracing, [p1, q1] = tc(Math.min(a1, a2), Math.min(b1, b2)), [p2, q2] = tc(Math.max(a1, a2), Math.max(b1, b2)); x.setLineDash([7, 5]); x.lineWidth = 2.5; x.strokeStyle = '#ff6f5e'; x.strokeRect(p1, q1, p2 - p1, q2 - q1); x.setLineDash([]); }
+  if (cmode) { const [qx, qy] = tc(...cornerPt(g, S.cm)); x.strokeStyle = 'rgba(255,111,94,.9)'; x.lineWidth = 1; x.beginPath(); x.moveTo(qx, 0); x.lineTo(qx, h); x.moveTo(0, qy); x.lineTo(w, qy); x.stroke(); }
+  if (S.dragging || S.trace) { if (S.trace) stg.querySelectorAll('.hd').forEach(e => e.remove()); return; }
+  // 四隅に加えて、上下左右の辺の真ん中にも丸を置く（1辺だけ動かす）。角のモードではその角だけ
+  const all = [[0, 'xy'], [1, 'xy'], [2, 'xy'], [3, 'xy'], [4, 'y'], [5, 'x'], [6, 'y'], [7, 'x']], ids = cmode ? [all[S.cm]] : all;
+  const ptOf = i => i < 4 ? cornerPt(g, i) : i === 4 ? [(g.x0 + g.x1) / 2, g.y0] : i === 5 ? [g.x1, (g.y0 + g.y1) / 2] : i === 6 ? [(g.x0 + g.x1) / 2, g.y1] : [g.x0, (g.y0 + g.y1) / 2];
+  const setPt = (i, q) => { if (i < 4) setCorner(g, i, q[0], q[1]); else if (i === 4) g.y0 = q[1]; else if (i === 5) g.x1 = q[0]; else if (i === 6) g.y1 = q[1]; else g.x0 = q[0]; };
+  const NM = [...CORNER, '上の辺', '右の辺', '下の辺', '左の辺'];
+  handles(stg, {
+    pts: () => ids.map(([i]) => ptOf(i)), labels: ids.map(([i]) => NM[i]), kinds: ids.map(([i]) => i >= 4 ? 'edge' : ''),
     toCss: q => tc(q[0], q[1]), fromCss: (a, b) => [a / k + vr.x, b / k + vr.y],
-    set: (i, q) => { S.dragging = true; if (i === 0 || i === 3) g.x0 = q[0]; else g.x1 = q[0]; if (i < 2) g.y0 = q[1]; else g.y1 = q[1]; },
-    redraw: drawStage, end: () => { S.dragging = false; if (g.x0 > g.x1) [g.x0, g.x1] = [g.x1, g.x0]; if (g.y0 > g.y1) [g.y0, g.y1] = [g.y1, g.y0]; gridChanged(); }
+    start: j => { pushHist(); S.hdMoved = ids[j][0]; },
+    set: (j, q) => { S.dragging = true; setPt(ids[j][0], q); },
+    snapHint: j => { const [i, ax2] = ids[j], [qx, qy] = ptOf(i); return snapTo(qx, qy, ax2, snapTol()).hit; },
+    redraw: drawStage,
+    end: () => {
+      S.dragging = false;
+      // 動かした丸だけを、近くの罫線に吸い付かせる
+      for (const [ii, a2] of ids) { if (ii !== S.hdMoved) continue; const [qx, qy] = ptOf(ii), sn = snapTo(qx, qy, a2, snapTol()); if (sn.hit) setPt(ii, [sn.x, sn.y]); }
+      if (cmode) { drawStage(); renderAdjust(); return; }
+      rangeDone();
+    }
   });
 }
 let gcT = 0;
@@ -914,12 +1033,22 @@ $('#setup').addEventListener('click', e => {
   const sp = t.closest('[data-step]');
   if (sp) { const inp = $('#' + sp.dataset.step); inp.value = clamp((+inp.value || 1) + +sp.dataset.d, 1, +inp.max || 400); inp.dispatchEvent(new Event('change', { bubbles: true })); return; }
   if (t.closest('#s-forget')) { confirmSheet('覚えた記号を消しますか？', 'これまでに選び直した記号の形を忘れます。今の作品の記号はそのままです。', '消す', () => { prefSet(LEARN_KEY, '[]'); renderLearn(); toast('覚えた記号を消しました'); }); return; }
+  if (t.closest('#a-corner')) { S.cm = 0; S.zoom = null; S.trace = false; renderAdjust(); drawStage(); $('#g-stage').scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+  if (t.closest('#a-unzoom')) { S.zoom = null; renderAdjust(); drawStage(); return; }
+  if (t.closest('#a-prev') || t.closest('#a-next')) { S.cm = (S.cm + (t.closest('#a-next') ? 1 : 3)) % 4; renderAdjust(); drawStage(); return; }
+  const nb = t.closest('[data-nx]');
+  if (nb && S.cm >= 0) { const g = p.grid, [qx, qy] = cornerPt(g, S.cm); pushHist(); setCorner(g, S.cm, qx + +nb.dataset.nx, qy + +nb.dataset.ny); drawStage(); renderAdjust(); return; }
+  if (t.closest('#a-done')) { S.cm = -1; drawStage(); rangeDone(); return; }
+  if (t.closest('#a-trace')) { S.trace = true; S.cm = -1; renderAdjust(); drawStage(); return; }
+  if (t.closest('#a-tcancel')) { S.trace = false; S.tracing = null; renderAdjust(); drawStage(); return; }
+  if (t.closest('#a-undo')) { undoRange(); return; }
+  if (t.closest('#a-auto')) { p.manualCount = false; save(); if (!recount()) toast('囲んだ中の罫線を数えられませんでした'); renderAdjust(); gridChanged(); return; }
   if (t.closest('#s-croscan')) { croScan(); return; }
   if (t.closest('#s-crooff')) { delete p.cro; delete p.grid.ys; save(); renderSetup(); return; }
   if (t.closest('#s-rowsonly')) { p.grid.cols = 1; p.xb = []; delete p.seq; renderSetup(); gridChanged(); toast('目数を1にしました。黄色い丸で上下の端を合わせ、段数を入れてください。'); return; }
-  if (t.closest('#s-redetect')) { const g = Vision.detectGrid(baseCanvas(), S.p.src.type === 'image'); if (!g) { toast('マス目を見つけられませんでした。四隅を手で合わせてください。'); return; } p.grid = g; p.xb = []; delete p.seq; S.auto = true; renderSetup(); gridChanged(); toast('読み取り直しました'); return; }
+  if (t.closest('#s-redetect')) { p.manualCount = false; S.gh = []; S.zoom = null; S.cm = -1; const g = Vision.detectGrid(baseCanvas(), S.p.src.type === 'image'); if (!g) { toast('マス目を見つけられませんでした。四隅を手で合わせてください。'); return; } p.grid = g; p.xb = []; delete p.seq; S.auto = true; renderSetup(); gridChanged(); toast('読み取り直しました'); return; }
   if (t.closest('#s-alt')) { const a = p.grid.alts, n = a[(altIndex() + 1) % a.length]; p.grid = { ...n, alts: a }; p.xb = []; delete p.seq; S.selG = -1; renderSetup(); gridChanged(); toast('別の図のブロックに切り替えました（' + n.rows + '段×' + n.cols + '目）'); return; }
-  if (t.closest('#s-full')) { S.full = !S.full; renderSetup(); return; }
+  if (t.closest('#s-full')) { S.full = !S.full; S.zoom = null; S.cm = -1; renderSetup(); return; }
   if (t.closest('#s-warp')) { (async () => { busy('元の画像を開いています…'); try { const c = await sourceCanvas(p); done(); openCorrect(c, false); } catch (er) { done(); toast('元の画像を開けませんでした'); } })(); return; }
   if (t.closest('#s-allok')) { p.groups.forEach((l, k) => { if (!l.ok && S.ginfo[k] && S.ginfo[k].count) { l.sym = symOf(k); l.ok = true; } }); save(); renderGroups(); renderPreview(); updateGoNote(); toast('すべて確定しました'); return; }
   if (t.closest('#s-go')) { startKnitting(); return; }
@@ -939,8 +1068,9 @@ $('#setup').addEventListener('click', e => {
 $('#setup').addEventListener('change', e => {
   const cg = e.target.closest('[data-crog]'); if (cg && S.p.cro) { const G = S.p.cro.groups[+cg.dataset.crog]; if (G) { G.sym = cg.value; G.ok = true; save(); } return; }
   const p = S.p, t = e.target;
+  if (t.id === 'a-snap') { p.snap = t.checked; save(); return; }
   if (t.id === 'st-rows' || t.id === 'st-cols') {
-    const v = clamp(Math.round(+t.value) || 1, 1, 400); t.value = v;
+    const v = clamp(Math.round(+t.value) || 1, 1, 400); t.value = v; if (p.kind !== 'round') { pushHist(); p.manualCount = true; renderAdjust(); }
     if (p.kind === 'round') { p.round.rows = v; save(); drawStage(); return; }
     p.grid[t.id === 'st-rows' ? 'rows' : 'cols'] = v; drawStage(); gridChanged(350);
   }
@@ -951,10 +1081,11 @@ $('#setup').addEventListener('change', e => {
 let tapStart = null;
 $('#setup').addEventListener('pointerdown', e => { if (e.target.id === 'g-cv') tapStart = [e.clientX, e.clientY, Date.now()]; });
 $('#setup').addEventListener('pointerup', e => {
-  if (e.target.id !== 'g-cv' || !tapStart || S.p.kind === 'round') return;
+  if (e.target.id !== 'g-cv' || !tapStart || S.p.kind === 'round' || S.trace) return;
   const [sx, sy, t0] = tapStart; tapStart = null;
   if (Math.hypot(e.clientX - sx, e.clientY - sy) > 8 || Date.now() - t0 > 600) return;
   const r = e.target.getBoundingClientRect(), ix = (e.clientX - r.left) / S.k + S.vr.x, iy = (e.clientY - r.top) / S.k + S.vr.y, g = S.p.grid;
+  if (S.cm >= 0) { cornerTap(ix, iy); return; }
   const c = Math.floor((ix - g.x0) / ((g.x1 - g.x0) / g.cols)), rr = Math.floor((iy - g.y0) / ((g.y1 - g.y0) / g.rows));
   if (c < 0 || rr < 0 || c >= g.cols || rr >= g.rows) return;
   cellFix(rr * g.cols + c);
