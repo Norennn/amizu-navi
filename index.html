@@ -103,8 +103,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
 
 /* かんたん設定 */
 .sec{border-top:1px solid var(--line);padding:22px 0}
-.sec h3{margin:0 0 4px;font-size:20px;display:flex;gap:10px;align-items:baseline}
-.sec h3 i{font-style:normal;font-family:var(--num);color:var(--link);font-size:15px}
+.sec h2{margin:0 0 4px;font-size:20px;display:flex;gap:10px;align-items:baseline}
+.sec h2 i{font-style:normal;font-family:var(--num);color:var(--link);font-size:15px}
 .sec .desc{margin:0 0 12px;color:var(--sub);font-size:15px}
 .steppers{display:flex;flex-wrap:wrap;gap:12px 22px;margin:12px 0}
 .stp{display:flex;align-items:center;gap:6px}
@@ -135,7 +135,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .slider{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--sub);flex-wrap:wrap}
 .slider input{flex:1;min-width:140px;accent-color:#22357a}
 .pv{background:var(--ai);border-radius:var(--r);padding:14px;color:var(--on-ai);display:grid;gap:12px}
-.pv h4{margin:0;font-size:15px;display:flex;gap:8px;align-items:center}
+.pv h3{margin:0;font-size:15px;display:flex;gap:8px;align-items:center}
 .sticky-go{position:sticky;bottom:0;background:linear-gradient(transparent,var(--paper) 30%);padding:18px 0 calc(14px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
 .sticky-go small{color:var(--sub);margin-right:auto}
 
@@ -184,7 +184,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .seqrow .sq-to{color:var(--sub);font-weight:500;font-size:14px;margin-left:4px}
 .seqrow .sq-b{width:auto;min-width:0;padding:6px 4px;font-size:15px}.seqrow .sq-l span{white-space:nowrap}
 .seqrow .sq-del{margin-left:auto;width:40px;height:40px;color:var(--sub)}
-.sq-ok{font-size:14px;color:#1d7a4a;margin:10px 0 0;font-weight:700}.sq-ok::before{content:"✓ "}
+.sq-ok{font-size:14px;color:light-dark(#1d7a4a,#7fd6a2);margin:10px 0 0;font-weight:700}.sq-ok::before{content:"✓ "}
 .crobox{margin:10px 0 0;padding:10px 14px;border-radius:12px;background:var(--card,#f6f7fb);border:1px solid rgba(34,53,122,.18)}
 .crobox .tip{margin:6px 0 8px}.crorow{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid rgba(34,53,122,.1)}
 .crorow img{width:40px;height:40px;object-fit:contain;background:#fff;border-radius:6px;border:1px solid rgba(0,0,0,.12)}
@@ -226,7 +226,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 #setup.m-detail .sec[data-tab]{display:none}
 #setup.m-detail[data-tab="range"] .sec[data-tab="range"],#setup.m-detail[data-tab="how"] .sec[data-tab="how"],#setup.m-detail[data-tab="sym"] .sec[data-tab="sym"],#setup.m-detail[data-tab="prev"] .sec[data-tab="prev"],#setup.m-detail[data-tab="seq"] .sec[data-tab="seq"]{display:block}
 #setup.m-detail .sec[data-tab]{border-top:0}
-#setup.m-simple #s2,#setup.m-simple #s5,#setup.m-simple #s1>h3,#setup.m-simple:not(.isround) #s1>.desc,#setup.m-simple:not(.isround) #s1 .steppers,#setup.m-simple #s1>.bar,#setup.m-simple #s1>.tip,#setup.m-simple #s-adj,#setup.m-simple #s-lowconf{display:none}
+#setup.m-simple #s2,#setup.m-simple #s5,#setup.m-simple #s1>h2,#setup.m-simple:not(.isround) #s1>.desc,#setup.m-simple:not(.isround) #s1 .steppers,#setup.m-simple #s1>.bar,#setup.m-simple #s1>.tip,#setup.m-simple #s-adj,#setup.m-simple #s-lowconf{display:none}
 #setup.m-simple #s1{border-top:0;padding-top:4px}
 .sum{display:flex;flex-direction:column;gap:8px;margin:12px 0 4px}
 .sum-row{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:10px 14px;border:1.5px solid var(--line);border-radius:14px;background:var(--paper);font:inherit;color:inherit;text-align:left;cursor:pointer}
@@ -256,6 +256,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .pages .recb{position:absolute;top:6px;left:6px;background:#ffd84d;color:#191b26;font-size:12px;font-weight:800;padding:3px 8px;border-radius:999px}
 .pagerec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
 
+.ver{text-align:center;font-size:12px;color:var(--sub);margin:18px 0 0}
 .bkrow{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:26px 0 8px}
 .bkrow .btn{font-size:14px;padding:10px 16px}
 .lg{width:100%;height:auto;display:block;margin:10px 0 0;overflow:visible}
@@ -338,7 +339,7 @@ body.locked #b-lock{background:var(--tape);color:var(--tape-ink)}
 #sheet-bg{position:fixed;inset:0;background:rgba(10,12,24,.45);z-index:40}
 #sheet{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:620px;max-height:86dvh;overflow:auto;background:var(--paper);border-radius:22px 22px 0 0;z-index:41;padding:10px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
 #sheet::before{content:"";display:block;width:44px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 10px}
-#sheet h3{margin:4px 0 10px;font-size:19px}
+#sheet h2{margin:4px 0 10px;font-size:19px}
 .mh{font-size:12px;font-weight:800;color:var(--sub);letter-spacing:.04em;padding:18px 6px 4px}.mh:first-of-type{padding-top:4px}
 .mi{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
 .mi:last-child{border-bottom:0}
@@ -369,6 +370,7 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
 </style>
 </head>
 <body>
+<main id="app">
 <section id="v-home" class="view">
   <div class="hero">
     <div class="hero-in">
@@ -393,16 +395,17 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
     </div>
     <div class="install hidden" id="install"><b>ホーム画面に追加する</b><p></p><button class="btn pri hidden">インストール</button></div>
     <div class="bkrow"><button class="btn" id="b-bkall">すべてバックアップ</button><button class="btn" id="b-bkin">バックアップを読み込む</button></div>
+    <p class="ver" id="ver"></p>
   </div>
 </section>
 
 <section id="v-pages" class="view hidden">
-  <header class="top"><button class="ib" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h2>編み図のページを選ぶ</h2></header>
+  <header class="top"><button class="ib" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1>編み図のページを選ぶ</h1></header>
   <div class="wrap"><p class="tip" id="pg-tip">編み図が載っているページをタップしてください。</p><div id="pg-rec"></div><div id="pages" class="pages"></div></div>
 </section>
 
 <section id="v-correct" class="view hidden">
-  <header class="top"><button class="ib" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="c-title">ゆがみを直す</h2></header>
+  <header class="top"><button class="ib" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="c-title">ゆがみを直す</h1></header>
   <div class="wrap">
     <p class="tip" id="c-tip"></p>
     <div id="c-stage" class="stage"><canvas id="c-cv"></canvas></div>
@@ -426,14 +429,14 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
 </section>
 
 <section id="v-setup" class="view hidden">
-  <header class="top"><button class="ib" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h2>編み図の設定</h2></header>
+  <header class="top"><button class="ib" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1>編み図の設定</h1></header>
   <div class="wrap" id="setup"></div>
 </section>
 
 <section id="v-knit" class="view hidden">
   <header class="top">
     <button class="ib lockable" data-back aria-label="作品一覧へ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <h2 id="k-title"></h2>
+    <h1 id="k-title"></h1>
     <button class="ib" id="b-lock" aria-label="誤操作を防ぐロック（長押しで解除）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
     <button class="ib lockable" id="b-menu" aria-label="メニュー"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
   </header>
@@ -460,9 +463,10 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
     </div>
   </div>
 </section>
+</main>
 
 <div id="sheet-bg" class="hidden"></div>
-<div id="sheet" class="hidden" role="dialog" aria-modal="true"></div>
+<div id="sheet" class="hidden" role="dialog" aria-modal="true" aria-label="メニュー"></div>
 <div id="toast" class="hidden" role="status"></div>
 <div id="busy" class="hidden"><div id="busy-t">処理中…</div></div>
 <input type="file" id="f-any" accept="application/pdf,image/*" hidden>

@@ -1,6 +1,6 @@
 /* 保存：この端末のブラウザ（IndexedDB）。使えない環境ではメモリだけで動く */
 window.Store = (() => {
-  let dbp = null; const mem = { p: new Map(), b: new Map() }; let persistent = true;
+  let dbp = null; const mem = { p: new Map(), b: new Map() }; let persistent = true, onFail = null;
   function open() {
     if (dbp) return dbp;
     dbp = new Promise(res => {
@@ -24,9 +24,11 @@ window.Store = (() => {
       } catch (e) { rej(e); }
     });
   }
-  const safe = async (p, fb) => { try { const d = await open(); if (!d) return fb(); return await p(); } catch (e) { persistent = false; return fb(); } };
+  // 書き込みに失敗したとき（空き容量不足など）は、メモリに残して知らせる
+  const safe = async (p, fb) => { try { const d = await open(); if (!d) return fb(); return await p(); } catch (e) { persistent = false; try { onFail && onFail(e); } catch (x) {} return fb(); } };
   return {
     get persistent() { return persistent; },
+    set onFail(f) { onFail = f; },
     ready: () => open(),
     list: () => safe(() => run('projects', 'readonly', s => s.getAll()), () => [...mem.p.values()]),
     get: id => safe(() => run('projects', 'readonly', s => s.get(id)), () => mem.p.get(id)),
