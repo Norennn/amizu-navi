@@ -320,7 +320,15 @@ function totalsFrom(t) {
 async function ensureTextInfo(p, after) {
   if (p.txtV === 1 || !p.src || p.src.type !== 'pdf') return;
   const info = await pdfInfo(p); if (p !== S.p) return;
-  p.castOn = castOnFrom(info.text); p.totals = totalsFrom(info.text); p.txtV = 1; save();
+  p.castOn = castOnFrom(info.text); p.totals = totalsFrom(info.text); p.txtV = 1;
+  // 英語の編み図か（英語の編み方の言葉が多く、日本語がほとんどない）
+  const t = info.text || '', en = (t.match(/knit|purl|k2tog|ssk|repeat|stitch|chart/gi) || []).length, ja = (t.match(/[\u3040-\u30ff\u4e00-\u9fff]/g) || []).length;
+  if (!p.styleSet && p.kind === 'knit' && en >= 6 && ja < en * 2 && p.style !== 'en') {
+    p.style = 'en';
+    if (S.ginfo && p === S.p) { p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count && !l.ok) { l.guess = Vision.guess(gi, craft(), S.T, 'en'); l.spread = false; } }); blankDefault(); spreadGuesses(); if (S.view === 'setup') renderSetup(); }
+    toast('英語の編み図のようです。英語式の記号で読み取りました（設定の「記号の種類」で変えられます）', { ms: 5000 });
+  }
+  save();
   if (after) after();
 }
 /* 全体の1段目が作り目か（段の並びの最初が図の1段目のとき） */
@@ -345,6 +353,14 @@ async function renderHome() {
   const list = ((await Store.list()) || []).sort((a, b) => (b.lastKnit || b.updated) - (a.lastKnit || a.updated));
   $('#savenote').textContent = Store.persistent ? 'データはこの端末のブラウザにだけ保存されます。ほかの端末とは同期しません。' : 'この表示環境ではデータを保存できません。ページを閉じると進捗が消えます。';
   $('#empty').classList.toggle('hidden', list.length > 0);
+  // バックアップのお知らせ：最後のバックアップから14日以上たち、そのあと編んだ作品があるとき
+  {
+    const last = +prefGet('amizu-lastbk') || 0, snooze = +prefGet('amizu-bksnooze') || 0, now = Date.now(), DAY = 864e5;
+    const knitAfter = list.some(p => (p.lastKnit || p.updated || 0) > last), first = Math.min(...list.map(p => p.created || now));
+    const show = Store.persistent && list.length && knitAfter && now - (last || first) >= 14 * DAY && now > snooze;
+    const nb = $('#bk-nudge'); nb.classList.toggle('hidden', !show);
+    if (show) nb.querySelector('p').textContent = last ? '最後のバックアップから' + Math.floor((now - last) / DAY) + '日たちました。' : 'まだバックアップしていません。';
+  }
   $('#plist').innerHTML = list.map(p => {
     const R = total(p), dn = p.finished ? R : Math.max(0, p.row - 1), f = R ? dn / R : 0, C = 2 * Math.PI * 17;
     const ring = '<svg class="ring" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="17" fill="none" stroke="var(--line)" stroke-width="6"/><circle cx="22" cy="22" r="17" fill="none" stroke="' +
@@ -569,6 +585,37 @@ window.addEventListener('resize', () => { if (S.view === 'correct') drawCorrect(
 
 /* ================= かんたん設定 ================= */
 const craft = () => S.p.kind === 'knit' ? 'knit' : 'crochet';
+/* 記号の流儀：日本式（JIS）か英語式か。英語式は裏目が「•」、2目一度が斜め線1本など */
+const styleOf = () => (S.p && S.p.style) || 'jp';
+/* 編み込み模様の色の名前 */
+function colorName(c) {
+  const [r, g, b] = c, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, sat = mx - mn;
+  if (sat < 28) return l > 225 ? '白' : l > 175 ? '薄い灰' : l > 95 ? '灰' : '黒';
+  let h; if (mx === r) h = ((g - b) / sat) % 6; else if (mx === g) h = (b - r) / sat + 2; else h = (r - g) / sat + 4; h = (h * 60 + 360) % 360;
+  const dark = l < 80, light = l > 190;
+  if (h < 15 || h >= 340) return light ? '桃' : dark ? 'えんじ' : '赤';
+  if (h < 40) return l < 110 ? '茶' : light ? 'ベージュ' : '橙';
+  if (h < 70) return dark ? 'からし' : light ? 'クリーム' : '黄';
+  if (h < 160) return dark ? '深緑' : light ? '若草' : '緑';
+  if (h < 200) return light ? '水色' : dark ? '青緑' : '青緑';
+  if (h < 250) return dark ? '紺' : light ? '水色' : '青';
+  if (h < 290) return light ? '薄紫' : '紫';
+  return light ? '桃' : '赤紫';
+}
+const hexOf = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+/* まとまりの色の名前（同じ名前が2つあれば「青1」「青2」） */
+function colorNames(p) {
+  const out = new Map(), seen = new Map();
+  (p.groups || []).forEach((l, k) => { if (l && l.color) { const n = colorName(l.color); seen.set(n, (seen.get(n) || 0) + 1); } });
+  const idx = new Map(), byKey = new Map();
+  (p.groups || []).forEach((l, k) => {
+    if (!l || !l.color) return; const key = l.color.join(','); if (byKey.has(key)) { out.set(k, byKey.get(key)); return; }
+    const n = colorName(l.color); let nm = n;
+    if (seen.get(n) > 1) { const sameCol = new Set((p.groups || []).filter(q => q && q.color && colorName(q.color) === n).map(q => q.color.join(','))); if (sameCol.size > 1) { idx.set(n, (idx.get(n) || 0) + 1); nm = n + idx.get(n); } }
+    byKey.set(key, nm); out.set(k, nm);
+  });
+  return out;
+}
 const symOf = g => { const l = S.p.groups[g]; return (l && (l.sym || (l.guess && l.guess[0]))) || 'same'; };
 const wsOf = g => { const l = S.p.groups[g]; return (l && l.wsSym) || SYM.ws(symOf(g)); };
 const nameOf = k => (SYM.D[k] || SYM.D.same).n;
@@ -602,7 +649,10 @@ function computeGroups(recluster) {
   const p = S.p, bc = baseCanvas(), all = [], spans = [];
   for (let b = 0; b <= XB(p).length; b++) {
     const f = Vision.cellFeatures(bc, blkGrid(p, b), b ? null : p.noSpan), off = all.length;
-    for (const x of f) all.push(x);
+    // 地の色の番号はブロックごとなので、ブロックで区別する
+    for (const x of f) { x.fc = b * 100 + (x.fc || 0); all.push(x); }
+    if (f.colorwork) all.colorwork = true;
+    all.palette = all.palette || {}; (f.palette || []).forEach((c, i) => { all.palette[b * 100 + i] = c; });
     for (const sp of f.spans) spans.push({ ...sp, i0: sp.i0 + off, blk: b });
   }
   all.spans = spans; all.cols = p.grid.cols; S.feats = all;
@@ -612,14 +662,17 @@ function computeGroups(recluster) {
     const r = Vision.cluster(S.feats, p.thr); p.assign = r.assign; S.ginfo = r.groups; p.guessV = GUESS_V;
     p.groups = r.groups.map(g => {
       let best = null, bd = 0.22; for (const o of old) { const d = Vision.groupDist(g, o.gi); if (d < bd) { bd = d; best = o.lab; } }
-      const guess = Vision.guess(g, craft(), S.T), side = g.crossSide || null;
+      const guess = Vision.guess(g, craft(), S.T, styleOf()), side = g.crossSide || null;
       return best ? { ...best, guess, spread: false, side } : { sym: null, ok: false, guess, side };
     });
   } else {
     S.ginfo = Vision.regroup(S.feats, p.assign);
-    S.ginfo.forEach((g, k) => { if (!p.groups[k]) p.groups[k] = { sym: null, ok: false, guess: [] }; if (!p.groups[k].guess || !p.groups[k].guess.length) p.groups[k].guess = g.count ? Vision.guess(g, craft(), S.T) : ['same']; });
+    S.ginfo.forEach((g, k) => { if (!p.groups[k]) p.groups[k] = { sym: null, ok: false, guess: [] }; if (!p.groups[k].guess || !p.groups[k].guess.length) p.groups[k].guess = g.count ? Vision.guess(g, craft(), S.T, styleOf()) : ['same']; });
   }
   p.v = 2; p.spans = S.feats.spans.map(s => [s.gi, s.c, s.len, s.blk]);
+  // 編み込み模様：まとまりごとの地の色を覚える（編む画面では画像を読み直さないため）
+  p.colorwork = !!S.feats.colorwork;
+  S.ginfo.forEach((g, k) => { const l = p.groups[k]; if (!l) return; if (p.colorwork && g.color && !g.nocell) l.color = g.color; else delete l.color; });
   blankDefault(); spreadGuesses();
 }
 /* 同じ長さのまたがる記号が複数あるときは、最初の推測が重ならないようにずらす */
@@ -632,7 +685,7 @@ function upgradeGuesses(p) {
   const changed = [];
   S.ginfo.forEach((g, k) => {
     const l = p.groups[k]; if (!l || !g.count || g.blank || g.nocell) return;
-    const ng = Vision.guess(g, craft(), S.T), top = ng[0], D = SYM.D;
+    const ng = Vision.guess(g, craft(), S.T, styleOf()), top = ng[0], D = SYM.D;
     l.side = g.crossSide || null;
     if (!l.ok) { l.guess = ng; l.spread = false; return; }
     if (!top || l.sym === top) return;
@@ -656,10 +709,11 @@ function spreadGuesses() {
 /* 空白のマスの推測：表目の「｜」がたくさん描かれていれば、空白は裏目 */
 function blankDefault() {
   const p = S.p; if (craft() !== 'knit' || !S.ginfo) return;
-  let k = 0, tot = 0, bg = -1;
-  S.ginfo.forEach((g, i) => { if (!g.count || g.span) return; if (g.blank && !g.nocell) bg = i; tot += g.count; if (!g.blank && symOf(i) === 'k') k += g.count; });
-  if (bg < 0 || p.groups[bg].ok) return;
-  p.groups[bg].guess = k > tot * 0.05 ? ['pb', 'kb', 'none'] : ['kb', 'pb', 'none'];
+  let k = 0, tot = 0; const bgs = [];
+  S.ginfo.forEach((g, i) => { if (!g.count || g.span) return; if (g.blank && !g.nocell) bgs.push(i); tot += g.count; if (!g.blank && symOf(i) === 'k') k += g.count; });
+  // 「｜」がたくさん描かれていれば空白は裏目。英語式と編み込み模様では、空白はふつう表目
+  const purl = k > tot * 0.05 && !p.colorwork && styleOf() !== 'en';
+  for (const bg of bgs) if (!p.groups[bg].ok) p.groups[bg].guess = purl ? ['pb', 'kb', 'none'] : ['kb', 'pb', 'none'];
 }
 const spanOfCell = i => { const p = S.p, q = cellPos(p, i); return q && (p.spans || []).find(s => (s[3] || 0) === q.b && s[0] === q.r && q.c >= s[1] && q.c < s[1] + s[2]) || null; };
 function groupThumb(g, h) {
@@ -682,6 +736,8 @@ const CH = {
     [false, '1段目は裏から', '奇数段が裏段になる', '<rect x="8" y="8" width="32" height="32" rx="4" fill="#ff6f5e" stroke="#22357a" stroke-width="3"/><path d="M14 24H34" stroke="#191b26" stroke-width="3"/>']],
   mirror: [[false, '裏段も図の向き', '図と同じ並び（おすすめ）', '<path d="M8 24H40M40 24l-6-5M40 24l-6 5" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>'],
     [true, '裏段は左右反転', '記号の帯だけ、編む順に右から読む', '<path d="M24 6V42" stroke="#c3c8d8" stroke-width="2"/><path d="M8 24h10M30 24h10M18 24l-4-4M18 24l-4 4M30 24l4-4M30 24l4 4" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>']],
+  style: [['jp', '日本式の記号', 'JIS記号（裏目は「—」）', '<path d="M12 24H36" stroke="#191b26" stroke-width="3.5" stroke-linecap="round"/><rect x="6" y="8" width="36" height="32" rx="4" fill="none" stroke="#22357a" stroke-width="3"/>'],
+    ['en', '英語式の記号', '裏目は「•」、2目一度は「／」', '<circle cx="24" cy="24" r="4.5" fill="#191b26"/><rect x="6" y="8" width="36" height="32" rx="4" fill="none" stroke="#22357a" stroke-width="3"/>']],
   rowFrom: [['bottom', '段は下から数える', '日本の編み図の標準', '<path d="M24 40V10M24 10l-6 6M24 10l6 6" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>'],
     ['top', '段は上から数える', '', '<path d="M24 8V38M24 38l-6-6M24 38l6-6" stroke="#22357a" stroke-width="3" fill="none" stroke-linecap="round"/>']],
   dir: [['ccw', '反時計回り', '右利きで表を見て編むとき', '<path d="M36 14A15 15 0 1 0 39 26" fill="none" stroke="#22357a" stroke-width="3" stroke-linecap="round"/><path d="M30 12l7 2-2 7" fill="none" stroke="#22357a" stroke-width="3" stroke-linecap="round"/>'],
@@ -702,14 +758,16 @@ function renderSetup() {
     '<div class="sec" id="s1"><h3><i>1</i>' + (round ? '中心と段' : '範囲とマス目') + '</h3><p class="desc">' +
     (round ? '黄色い丸の一つを編み図の中心に、もう一つを一番外側の段に合わせ、段数を入れてください。' :
       S.auto ? '罫線から自動で読み取りました。重ねた線がマス目とずれていないか確認してください。ずれていたら、黄色い丸で四隅を合わせます。' :
-        'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。') + '</p>' +
+        'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。' +
+        '<br>マス目のない記号図（かぎ針の記号図など）は、記号を自動では読めません。「段だけで使う」を押すと、段の帯と段数の管理だけで使えます。') + '</p>' +
+    '<div id="s-lowconf"></div>' +
     '<div class="stage" id="g-stage"><canvas id="g-cv"></canvas></div>' +
     '<div class="steppers">' + (round ? stepper('st-rows', '段数', p.round.rows) : stepper('st-rows', '段数', p.grid.rows) + stepper('st-cols', '目数', p.grid.cols)) + '</div>' +
-    '<div class="bar">' + (round ? '' : '<button class="btn" id="s-redetect">自動で読み取り直す</button>') +
+    '<div class="bar">' + (round ? '' : '<button class="btn" id="s-redetect">自動で読み取り直す</button>') + (!round && !S.auto && p.grid.cols > 1 ? '<button class="btn" id="s-rowsonly">段だけで使う</button>' : '') +
     (!round && p.grid.alts && p.grid.alts.length > 1 ? '<button class="btn" id="s-alt">別の図のブロックを使う（' + (altIndex() + 1) + '/' + p.grid.alts.length + '）</button>' : '') +
     '<button class="btn ghost" id="s-full">' + (S.full ? '図の範囲に寄せる' : 'ページ全体を表示') + '</button><button class="btn ghost" id="s-warp">写真のゆがみを直す</button></div>' +
     (round ? '' : '<p class="tip">マスをタップすると、そのマスの記号を個別に直せます。</p>') + '</div>' +
-    '<div class="sec" id="s2"><h3><i>2</i>編み方</h3>' + choiceRow('kind', '種類') +
+    '<div class="sec" id="s2"><h3><i>2</i>編み方</h3>' + choiceRow('kind', '種類') + (p.kind === 'knit' ? choiceRow('style', '記号の種類', { style: styleOf() }) : '') +
     (round ? choiceRow('dir', '編む向き', p.round) :
       choiceRow('flat', '編み方') + (p.flat ? choiceRow('firstRS', 'どの段が裏段？') + choiceRow('mirror', '裏段の表示') : '') + choiceRow('rowFrom', '段の数え方')) + '</div>' +
     (round ? '' :
@@ -829,17 +887,23 @@ $('#setup').addEventListener('click', e => {
     const key = ch.dataset.ck, v = CH[key][+ch.dataset.ci][0];
     if (key === 'dir') { p.round.dir = v; save(); renderSetup(); return; }
     const prev = p[key]; p[key] = v; save();
+    if (key === 'style' && prev !== v && S.ginfo) {
+      p.styleSet = true;
+      p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count && !l.ok) { l.guess = Vision.guess(gi, craft(), S.T, styleOf()); l.spread = false; } });
+      blankDefault(); spreadGuesses();
+    }
     if (key === 'kind' && prev !== v) {
       if (v === 'round') { if (!p.round) initRound(); renderSetup(); return; }
       if (!p.grid) p.grid = defaultGrid(S.img.naturalWidth, S.img.naturalHeight);
       if (!S.ginfo) { computeGroups(!(p.assign.length === nCells(p))); }
-      if ((prev === 'knit') !== (v === 'knit')) p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count) { l.guess = Vision.guess(gi, craft(), S.T); if (l.sym && SYM.D[l.sym].craft !== 'any' && SYM.D[l.sym].craft !== craft()) { l.sym = null; l.ok = false; } } });
+      if ((prev === 'knit') !== (v === 'knit')) p.groups.forEach((l, k) => { const gi = S.ginfo[k]; if (gi && gi.count) { l.guess = Vision.guess(gi, craft(), S.T, styleOf()); if (l.sym && SYM.D[l.sym].craft !== 'any' && SYM.D[l.sym].craft !== craft()) { l.sym = null; l.ok = false; } } });
       blankDefault();
     }
     renderSetup(); return;
   }
   const sp = t.closest('[data-step]');
   if (sp) { const inp = $('#' + sp.dataset.step); inp.value = clamp((+inp.value || 1) + +sp.dataset.d, 1, +inp.max || 400); inp.dispatchEvent(new Event('change', { bubbles: true })); return; }
+  if (t.closest('#s-rowsonly')) { p.grid.cols = 1; p.xb = []; delete p.seq; renderSetup(); gridChanged(); toast('目数を1にしました。黄色い丸で上下の端を合わせ、段数を入れてください。'); return; }
   if (t.closest('#s-redetect')) { const g = Vision.detectGrid(baseCanvas()); if (!g) { toast('マス目を見つけられませんでした。四隅を手で合わせてください。'); return; } p.grid = g; p.xb = []; delete p.seq; S.auto = true; renderSetup(); gridChanged(); toast('読み取り直しました'); return; }
   if (t.closest('#s-alt')) { const a = p.grid.alts, n = a[(altIndex() + 1) % a.length]; p.grid = { ...n, alts: a }; p.xb = []; delete p.seq; S.selG = -1; renderSetup(); gridChanged(); toast('別の図のブロックに切り替えました（' + n.rows + '段×' + n.cols + '目）'); return; }
   if (t.closest('#s-full')) { S.full = !S.full; renderSetup(); return; }
@@ -903,7 +967,7 @@ function cellFix(i) {
     const b = e.target.closest('button'); if (!b) return; let g = b.dataset.g;
     if (g === 'new') { g = p.groups.length; p.groups.push({ sym: null, ok: false, guess: [] }); } else g = +g;
     p.assign[i] = g; S.ginfo = Vision.regroup(S.feats, p.assign);
-    if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T);
+    if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T, styleOf());
     save(); closeSheet(); drawStage(); renderGroups(); renderPreview(); updateGoNote();
     if (b.dataset.g === 'new') pickSym(g);
   };
@@ -929,15 +993,30 @@ function spanFix(sp) {
       if (g === 'new') { g = p.groups.length; p.groups.push({ sym: null, ok: false, guess: [] }); } else g = +g;
       for (let k = 0; k < len; k++) p.assign[i0 + k] = g;
       S.ginfo = Vision.regroup(S.feats, p.assign);
-      if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T);
+      if (!p.groups[g].guess.length) p.groups[g].guess = Vision.guess(S.ginfo[g], craft(), S.T, styleOf());
       if (b.dataset.g === 'new') setTimeout(() => pickSym(g), 0);
     }
     save(); drawStage(); renderGroups(); renderPreview(); updateGoNote();
   };
 }
+// 自動で見つけたマス目が怪しいとき（小さすぎる・1マスだけのまとまりばかり）
+function lowConfidence() {
+  const p = S.p, g = p.grid; if (!g || !S.auto || RND(p) || !S.ginfo || g.cols <= 1) return false;
+  const gs = S.ginfo.filter(x => x && x.count && !x.blank), single = gs.filter(x => x.count === 1).length;
+  const cells = g.rows * g.cols, none = S.ginfo.filter(x => x && x.nocell).reduce((a, x) => a + x.count, 0);
+  // 記号のあるマスの半分以上が、どの記号にも似ていない
+  const odd = S.ginfo.reduce((a, x, k) => a + (x && x.count && !x.blank && !x.span && ((p.groups[k] || {}).guess || [])[0] === 'none' ? x.count : 0), 0);
+  return g.rows <= 3 || g.cols <= 3 || cells < 40 || (cells < 400 && gs.length >= 8 && single * 2 >= gs.length) ||
+    none > cells * 0.7 || odd > cells * 0.5 || (gs.length >= 10 && gs.length > cells * 0.04);
+}
+function renderLowConf() {
+  const el = $('#s-lowconf'); if (!el) return;
+  el.innerHTML = lowConfidence() ? '<div class="sq-warn" style="margin:8px 0"><b>マス目がずれているか、マス目のない図かもしれません。</b>重ねた線と編み図のマス目を見比べてください。かぎ針の記号図などマス目のない図なら、「段だけで使う」で段の管理だけに使えます。<div class="bar" style="margin-top:6px"><button class="btn" id="s-rowsonly">段だけで使う</button></div></div>' : '';
+}
 function renderGroups() {
-  const p = S.p, el = $('#g-list'); if (!el || !S.ginfo) return;
+  const p = S.p, el = $('#g-list'); renderLowConf(); if (!el || !S.ginfo) return;
   const order = S.ginfo.map((_, g) => g).sort((a, b) => (S.ginfo[b].blank && !S.ginfo[b].nocell) - (S.ginfo[a].blank && !S.ginfo[a].nocell));
+  const cn = colorNames(p), sw = g => p.groups[g] && p.groups[g].color ? '<i class="csw" style="background:' + hexOf(p.groups[g].color) + '"></i>' : '';
   el.innerHTML = order.map(g => {
     const gi = S.ginfo[g];
     if (!gi.count) return '';
@@ -946,10 +1025,10 @@ function renderGroups() {
     const see = '<button class="btn ghost" data-see>' + (S.selG === g ? '場所を隠す' : '場所を見る') + '</button>';
     if (gi.blank && !gi.nocell && craft() === 'knit') {
       const pick = v => '<button class="btn' + (sym === v ? ' pri' : '') + '" data-blank="' + v + '" aria-pressed="' + (l.ok && sym === v) + '">' + (v === 'kb' ? '表目' : '裏目') + (sym === v && !l.ok ? '？' : '') + '</button>';
-      return '<div class="grp blankq' + (S.selG === g ? ' sel' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="nm">空白のマスは？</div><div class="cnt">' + gi.count + 'か所。編み図の凡例（記号の説明）を見て選んでください</div>' +
+      return '<div class="grp blankq' + (S.selG === g ? ' sel' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="nm">' + (cn.has(g) ? sw(g) + esc(cn.get(g)) + 'のマスは？' : '空白のマスは？') + '</div><div class="cnt">' + gi.count + 'か所。' + (cn.has(g) ? '編み込み模様の色です。記号のないマスを何で編むか選んでください' : '編み図の凡例（記号の説明）を見て選んでください') + '</div>' +
         (l.ok ? wsl : '') + '<div class="acts">' + pick('kb') + pick('pb') + '<button class="btn ghost" data-change>その他</button>' + see + '</div></div></div>';
     }
-    return '<div class="grp' + (S.selG === g ? ' sel' : '') + (gi.span >= 3 ? ' wide' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="cnt">' + gi.count + 'か所' + (gi.span ? '・' + gi.span + 'マスにまたがる記号' : '') + '</div><div class="nm' + (l.ok ? '' : ' guess') + '">' +
+    return '<div class="grp' + (S.selG === g ? ' sel' : '') + (gi.span >= 3 ? ' wide' : '') + '" data-g="' + g + '"><span data-thumb="' + g + '"></span><div><div class="cnt">' + gi.count + 'か所' + (gi.span ? '・' + gi.span + 'マスにまたがる記号' : '') + (cn.has(g) ? '・' + sw(g) + esc(cn.get(g)) + 'のマス' : '') + '</div><div class="nm' + (l.ok ? '' : ' guess') + '">' +
       esc(nameOf(sym)) + (l.ok ? '' : '？') + '</div>' + wsl + '<div class="acts">' +
       (l.ok ? '<button class="btn" data-change>変更</button>' : '<button class="btn pri" data-ok>✓ これでOK</button><button class="btn" data-change>ちがう</button>') +
       '<button class="btn ghost" data-see>' + (S.selG === g ? '場所を隠す' : '場所を見る') + '</button></div></div></div>';
@@ -1010,14 +1089,15 @@ function rowInfo(r) {
   return { r, gi, blk: at.b, ws, cells: dc, rtl, order, workOf };
 }
 function runs(info) {
-  const out = [], mk = marksOf(S.p, info.blk || 0); let prev = null;
+  const out = [], mk = marksOf(S.p, info.blk || 0); let prev = null, cn = null;
   info.order.forEach((di, w) => {
     const cell = info.cells[di], d = SYM.D[cell.disp] || SYM.D.same;
     // 前の目との間にマーカーがあれば、印を入れて並びを区切る
     if (prev && mk.size) { const k = Math.max(prev.c, cell.c); if (Math.abs(prev.c - cell.c) === (prev.c < cell.c ? prev.len : cell.len) && mk.has(k)) out.push({ mk: true }); }
     prev = cell; if (d.skip) return;
-    const last = out[out.length - 1];
-    if (last && !last.mk && last.k === cell.disp) { last.n++; last.end = w; } else out.push({ k: cell.disp, lab: d.short, n: 1, start: w, end: w });
+    const last = out[out.length - 1], l = S.p.groups[cell.grp], col = l && l.color ? l.color : null, ck = cell.disp + (col ? '|' + col.join(',') : '');
+    if (last && !last.mk && last.ck === ck) { last.n++; last.end = w; }
+    else out.push({ k: cell.disp, ck, lab: d.short, n: 1, start: w, end: w, col, cname: col ? (cn || (cn = colorNames(S.p))).get(cell.grp) : '' });
   });
   while (out.length && out[0].mk) out.shift(); while (out.length && out[out.length - 1].mk) out.pop();
   return out;
@@ -1026,9 +1106,12 @@ function runsHTML(info, stitch) {
   let h = '', sep = false;
   for (const u of runs(info)) {
     if (u.mk) { h += '<span class="mkr" title="マーカー" aria-label="マーカー">◆</span>'; sep = false; continue; }
-    h += (sep ? '<span class="sep">・</span>' : '') + '<span class="' + (stitch >= u.start && stitch <= u.end ? 'now' : '') + '">' + esc(u.lab.length <= 2 ? u.lab + u.n : (u.n > 1 ? u.lab + '×' + u.n : u.lab)) + '</span>'; sep = true;
+    // 編み込み模様は「紺3」のように色の名前で。表目以外の目は「紺 裏2」
+    const plainK = u.k === 'k' || u.k === 'kb', lab = u.col ? (plainK ? u.cname : u.cname + ' ' + u.lab) : u.lab;
+    const txt = (u.col ? plainK || u.lab.length <= 2 : lab.length <= 2) ? lab + u.n : (u.n > 1 ? lab + '×' + u.n : lab);
+    h += (sep ? '<span class="sep">・</span>' : '') + '<span class="' + (stitch >= u.start && stitch <= u.end ? 'now' : '') + '">' + (u.col ? '<i class="csw" style="background:' + hexOf(u.col) + '"></i>' : '') + esc(txt) + '</span>'; sep = true;
   }
-  return h || '<span style="opacity:.7">この段には編む目がありません</span>';
+  return h || '<span style="opacity:.7">' + (S.p && S.p.grid && S.p.grid.cols === 1 ? '段だけで使っています。編み図の記号を見ながら編んでください' : 'この段には編む目がありません') + '</span>';
 }
 function rowNotes(info) {
   const set = new Set();
@@ -1056,7 +1139,7 @@ function renderStrip(box, r, o = {}) {
   const stitch = o.stitch === undefined ? p.stitch : o.stitch;
   box.innerHTML = '<div class="stripcard' + (o.flip ? ' flip' : '') + '"><div class="strip"><div class="strip-in" style="width:' + W + 'px;height:' + (chs + 14) + 'px"><canvas style="width:' + W + 'px;height:' + chs + 'px"></canvas>' +
     (stitch >= 0 ? '<div class="mark"></div>' : '') + '</div></div><div class="legend">' + (info.ws ? '<span><i></i>裏段用に置き換えた目</span>' : '') + '<span>' + (info.rtl ? '← 右から編む' : '→ 左から編む') + '</span>' +
-    (stitch >= 0 ? '<span>目をタップすると「今ここ」が動きます</span>' : '') + '</div></div>';
+    (stitch >= 0 ? (() => { const md = nextMarkDist(info, stitch); return (md ? '<span class="mkd">◆ マーカーまで あと' + md + '目</span>' : '') + '<span>目をタップすると「今ここ」が動きます</span>'; })() : '') + '</div></div>';
   const cv = box.querySelector('canvas'), d = dpr(); cv.width = W * d; cv.height = chs * d;
   const x = cv.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); x.fillStyle = '#fff'; x.fillRect(0, 0, W, chs);
   info.cells.forEach((cell, i) => {
@@ -1099,6 +1182,29 @@ function setFocus(on, quiet) {
 }
 $('#z-focus').onclick = () => setFocus(!S.focus);
 $('#k-memochip').onclick = () => memoSheet();
+/* 目を1つずつ進める（札のタップ・ペダル）。段の最後の目で進めると＋1段 */
+function markBetween(mk, a, b) { if (!mk.size || !a || !b) return false; const k = Math.max(a.c, b.c); return Math.abs(a.c - b.c) === (a.c < b.c ? a.len : b.len) && mk.has(k); }
+function nextMarkDist(info, stitch) {
+  const mk = marksOf(S.p, info.blk || 0); if (!mk.size) return null; const n = info.cells.length; let sum = 0;
+  for (let w = clamp(stitch, 0, n - 1); w < n; w++) { const u = info.cells[info.order[w]]; sum += u.len; if (w + 1 < n && markBetween(mk, u, info.cells[info.order[w + 1]])) return sum; }
+  return null;
+}
+function stepStitch(d) {
+  const p = S.p; if (!p || RND(p) || p.finished || isCastOn(p, p.row)) { if (d > 0) go(1); else if (p && !p.finished) go(-1); return; }
+  const info = rowInfo(p.row), n = info.cells.length, cur = clamp(p.stitch, 0, n - 1);
+  if (d > 0 && cur >= n - 1) { go(1); return; }
+  if (d < 0 && cur <= 0) { toast('段のはじめの目です'); return; }
+  const nx = cur + d, mk = marksOf(p, info.blk || 0), a = info.cells[info.order[cur]], b = info.cells[info.order[nx]];
+  p.stitch = nx; save(); renderKnit();
+  if (d > 0 && markBetween(mk, a, b)) { beep('mk'); vib(); toast('マーカーを移します'); } else beep('st');
+}
+{
+  const c = $('#k-stchip'); let t = 0, long = false;
+  c.addEventListener('pointerdown', () => { long = false; t = setTimeout(() => { long = true; stepStitch(-1); }, 600); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => c.addEventListener(ev, () => clearTimeout(t)));
+  c.addEventListener('click', () => { if (long) { long = false; return; } stepStitch(1); });
+  c.addEventListener('contextmenu', e => e.preventDefault());
+}
 function openKnit() {
   const p = S.p; show('knit'); $('#k-title').textContent = p.name; S.hist = []; markMode(false, true);
   setFocus(prefGet('amizu-focus') === '1', true);
@@ -1144,7 +1250,10 @@ function renderKnit(o = {}) {
   const stc = $('#k-stchip'), showSt = !round && !p.finished && !co;
   stc.classList.toggle('hidden', !showSt);
   if (showSt) { const inf = rowInfo(p.row), n = inf.cells.length, cur = clamp(p.stitch, 0, n - 1), u = inf.cells[inf.order[cur]], dd = SYM.D[u.disp] || {};
-    stc.innerHTML = '今の目 <b>' + esc((dd.n || dd.short || '').replace(/（空白のマス）/, '')) + '</b><small>' + (cur + 1) + '/' + n + '</small>'; }
+    const md = nextMarkDist(inf, cur), last = cur >= n - 1;
+    stc.innerHTML = '<span class="st-l">今の目</span> <b>' + esc((dd.n || dd.short || '').replace(/（空白のマス）/, '')) + '</b><small>' + (cur + 1) + '/' + n + '</small>' +
+      (last ? '<em>段の最後 ・ タップで＋1段</em>' : md ? '<em>マーカーまで あと' + md + '目</em>' : '');
+    stc.setAttribute('aria-label', '今の目 ' + (dd.n || '') + '、' + (cur + 1) + '目め。タップで次の目へ、長押しで戻る'); }
   const mc = $('#k-memochip'); mc.classList.toggle('hidden', !memo); mc.querySelector('span').textContent = memo || '';
   $('#k-ctrs').innerHTML = (p.ctrs || []).map((c, i) => '<span class="ctr"><button data-ce="' + i + '" style="width:auto;background:none;font-size:15px;font-weight:700;padding:0 4px">' + esc(c.name) + ' <b>' + c.cur + (c.total ? '/' + c.total : '') + '</b>' + (c.total ? '回目' : '') + '</button><button data-cp="' + i + '" aria-label="' + esc(c.name) + 'を1増やす">＋</button></span>').join('');
   $('#b-next').setAttribute('aria-label', p.finished ? '完成しました' : p.row >= R ? '最後の段を編み終える' : (p.row + 1) + '段目へ進む');
@@ -1158,12 +1267,13 @@ function go(d) {
   const p = S.p, R = total(p), prev = { row: p.row, stitch: p.stitch, finished: p.finished };
   if (d > 0 && p.row >= R) {
     if (p.finished) { toast('この編み図は完成しています'); return; }
-    prev.lg = logAdd(p, 1); S.hist.push(prev); p.finished = true; save(); vib(); renderKnit(); toast('最後の段まで編みました。おつかれさまでした！', { undo: true }); return;
+    prev.lg = logAdd(p, 1); S.hist.push(prev); p.finished = true; save(); vib(); beep('done'); renderKnit(); toast('最後の段まで編みました。おつかれさまでした！', { undo: true }); return;
   }
   if (d < 0 && p.finished) { if ((p.log || {})[dayKey()]) logAdd(p, -1); S.hist.push(prev); p.finished = false; save(); renderKnit(); return; }
   if (d < 0 && p.row <= 1) return;
   if (d > 0) prev.lg = logAdd(p, 1); else if ((p.log || {})[dayKey()]) logAdd(p, -1);
   S.hist.push(prev); p.row += d; p.stitch = 0; p.lastKnit = Date.now(); vib(); save();
+  { const a2 = seqOf(p) ? seqAt(p, p.row) : null; beep(d < 0 ? 'back' : a2 && a2.off === 0 && a2.of > 1 ? 'rep' : 'step'); }
   renderKnit({ flip: isWS(prev.row) !== isWS(p.row) }); centerRow(true);
   const at = seqOf(p) ? seqAt(p, p.row) : null;
   toast(p.row + '段目へ' + (d > 0 ? '進みました' : '戻りました') + (at && d > 0 && at.off === 0 && at.of > 1 ? '・繰り返し' + at.iter + '回目のはじまり' : ''), { undo: true });
@@ -1175,11 +1285,29 @@ function undo() {
   Object.assign(S.p, h); save(); renderKnit({ flip: f }); centerRow(true); toast(S.p.row + '段目に戻しました');
 }
 const vib = () => { try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} };
+/* 押したときの音（iPhone はブラウザから振動させられないため） */
+let actx = null;
+const soundOn = () => prefGet('amizu-sound') !== '0';
+function beep(kind = 'step') {
+  if (!soundOn()) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    actx = actx || new AC(); if (actx.state === 'suspended') actx.resume();
+    const t0 = actx.currentTime + 0.01;
+    const tone = (f, at, dur, vol = 0.18) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur); o.connect(g).connect(actx.destination); o.start(t0 + at); o.stop(t0 + at + dur + 0.02); };
+    if (kind === 'step') tone(1050, 0, 0.07);
+    else if (kind === 'st') tone(1500, 0, 0.035, 0.09);
+    else if (kind === 'mk') { tone(880, 0, 0.07); tone(1320, 0.08, 0.09); }
+    else if (kind === 'rep') { tone(784, 0, 0.09); tone(1175, 0.1, 0.12); }
+    else if (kind === 'done') { tone(784, 0, 0.5, 0.12); tone(988, 0.04, 0.5, 0.1); tone(1175, 0.08, 0.55, 0.1); }
+    else if (kind === 'back') tone(620, 0, 0.07, 0.14);
+  } catch (e) {}
+}
 $('#b-next').onclick = () => go(1);
 $('#b-prev').onclick = () => go(-1);
 $('#k-ctrs').onclick = e => {
   const p = S.p, a = e.target.closest('[data-cp]'), b = e.target.closest('[data-ce]');
-  if (a) { const c = p.ctrs[+a.dataset.cp]; c.cur = c.total ? (c.cur % c.total) + 1 : c.cur + 1; if (c.total && c.cur === c.total) toast(c.name + 'の最後の' + c.total + '回目です'); save(); renderKnit(); }
+  if (a) { const c = p.ctrs[+a.dataset.cp]; c.cur = c.total ? (c.cur % c.total) + 1 : c.cur + 1; beep(c.total && c.cur === c.total ? 'rep' : 'step'); if (c.total && c.cur === c.total) toast(c.name + 'の最後の' + c.total + '回目です'); save(); renderKnit(); }
   if (b) counterSheet(+b.dataset.ce);
 };
 
@@ -1347,19 +1475,39 @@ async function wake(on) {
   } catch (e) { wl = null; return false; }
 }
 /* キーボード */
+/* キーボード・ページめくりペダル
+   ＋1段：Space・↓・PageDown・Enter（長押しで−1段）／−1段：↑・PageUp
+   ←→：はじめは目を進める・戻す（メニューで「段を進める・戻す」に変えられる） */
+const keysRow = () => prefGet('amizu-keys') === 'row';
+const FWD = new Set([' ', 'ArrowDown', 'PageDown', 'Enter']);
+let keyHold = null;
+const knitKeyOK = e => S.view === 'knit' && $('#sheet').classList.contains('hidden') && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey && !e.altKey;
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#sheet').classList.contains('hidden')) { closeSheet(); return; }
-  if (S.view !== 'knit' || !$('#sheet').classList.contains('hidden') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
-  const locked = document.body.classList.contains('locked'), p = S.p;
-  if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
-  if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); go(1); return; }
+  if (!knitKeyOK(e)) return;
+  const locked = document.body.classList.contains('locked'), p = S.p, lr = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !RND(p);
+  if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName === 'BUTTON' && e.target !== document.body) return;
+  const fwd = FWD.has(e.key) || (lr && e.key === 'ArrowRight');
+  if (fwd) {
+    e.preventDefault(); if (e.repeat || keyHold) return;
+    // 押した時刻を覚え、0.7秒押し続けたら「戻す」、すぐ離したら「進める」
+    const kind = lr ? (keysRow() ? 'row' : 'st') : 'row';
+    keyHold = { key: e.key, kind, fired: false, t: setTimeout(() => { if (!keyHold) return; keyHold.fired = true; if (kind === 'st') stepStitch(-1); else go(-1); }, 700) };
+    return;
+  }
+  if (e.repeat) { if (lr || e.key === 'ArrowUp' || e.key === 'PageUp') e.preventDefault(); return; }
+  if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); go(-1); return; }
+  if (lr && e.key === 'ArrowLeft') { e.preventDefault(); if (keysRow()) go(-1); else stepStitch(-1); return; }
   if (locked) return;
-  if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
-  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !RND(p)) {
-    e.preventDefault(); const info = rowInfo(p.row), n = info.cells.length, di = info.order[clamp(p.stitch, 0, n - 1)], nd = clamp(di + (e.key === 'ArrowLeft' ? -1 : 1), 0, n - 1);
-    p.stitch = info.workOf[nd]; save(); renderKnit();
-  } else if (e.key === 'z' || e.key === 'Z') undo();
+  if (e.key === 'z' || e.key === 'Z') undo();
 });
+document.addEventListener('keyup', e => {
+  if (!keyHold || e.key !== keyHold.key) return;
+  const h = keyHold; keyHold = null; clearTimeout(h.t);
+  if (h.fired || !knitKeyOK(e)) return;
+  e.preventDefault(); if (h.kind === 'st') stepStitch(1); else go(1);
+});
+addEventListener('blur', () => { if (keyHold) { clearTimeout(keyHold.t); keyHold = null; } });
 
 /* メニュー */
 function sw(on) { return '<span class="sw" aria-hidden="true"></span>'; }
@@ -1375,6 +1523,8 @@ $('#b-menu').onclick = () => {
     ['backup', 'この作品をバックアップ', '編み図と進み具合を1つのファイルに書き出します'],
     ['seq', '段の繰り返しを設定', seqOf(p) ? '全部で' + total(p) + '段' : '図の一部を何回も編むとき'],
     ['wake', '編んでいる間は画面を消さない', '', p.wake],
+    ['sound', '押したときの音', '＋1段や繰り返しの区切りで音を出します（iPhoneのマナーモード中は鳴らないことがあります）', soundOn()],
+    ...(p.kind !== 'round' ? [['keys', 'ペダル・キーボードの左右キー', keysRow() ? '今は「段を進める・戻す」' : '今は「目を進める・戻す」']] : []),
     ...(flat ? [['swapc', '裏段は図の記号も置き換える', '黄色い帯の段の記号を、編む目に描き直します', p.chartSwap !== false], ['mirror', '裏段を左右反転して表示', '編む順に、右から読めるようにします', p.mirror], ['swap', '表段と裏段を入れ替える', '今の' + p.row + '段目は' + (isWS(p.row) ? '裏段' : '表段') + 'です']] : []),
     ...(p.kind !== 'round' ? [['from', '段を' + (p.rowFrom === 'bottom' ? '上' : '下') + 'から数える', '今は' + (p.rowFrom === 'bottom' ? '下' : '上') + 'から数えています'], ['sym', '記号を直す', 'まとまりの名前や置き換え先を変えます']] : []),
     ['setup', '設定をやり直す', '範囲・マス目・編み方'],
@@ -1383,6 +1533,8 @@ $('#b-menu').onclick = () => {
   const sh = openSheet('<h3>メニュー</h3>' + items.map(([k, t, s, on]) => '<button class="mi" data-m="' + k + '"' + (on !== undefined ? ' role="switch" aria-checked="' + !!on + '"' : '') + '><span class="t">' + esc(t) + (s ? '<small>' + esc(s) + '</small>' : '') + '</span>' + (on !== undefined ? sw() : '') + '</button>').join(''));
   sh.onclick = async e => {
     const m = e.target.closest('[data-m]'); if (!m) return; const k = m.dataset.m;
+    if (k === 'sound') { prefSet('amizu-sound', soundOn() ? '0' : '1'); m.setAttribute('aria-checked', soundOn()); if (soundOn()) beep('step'); return; }
+    if (k === 'keys') { prefSet('amizu-keys', keysRow() ? 'st' : 'row'); m.querySelector('small').textContent = keysRow() ? '今は「段を進める・戻す」' : '今は「目を進める・戻す」'; toast(keysRow() ? '左右キー（→←）で段を進める・戻すにしました' : '左右キー（→←）で目を進める・戻すにしました'); return; }
     if (k === 'wake') {
       const on = !p.wake, ok = await wake(on);
       if (on && !ok) { toast('この表示環境では画面のスリープを止められません。端末の設定で自動ロックまでの時間を長くしてください。', { ms: 6000 }); p.wake = false; }
@@ -1455,7 +1607,7 @@ function gotoSheet() {
 /* 戻るボタン */
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-back]')) return;
-  if (S.view === 'knit') { save(true); renderHome(); }
+  if (S.view === 'knit') { save(true); markMode(false, true); $('#toast').classList.add('hidden'); renderHome(); }
   else if (S.view === 'setup') { save(true); if (S.p && S.p.ready) { cleanSeq(S.p); S.p.row = clamp(S.p.row, 1, total(S.p)); makeThumb(S.p); save(true); openKnit(); } else renderHome(); }
   else if (S.view === 'correct') { if (C.isNew) renderHome(); else show('setup'); }
   else renderHome();
@@ -1472,7 +1624,8 @@ if (window.AMIZU_PWA) {
       reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); }); });
       setInterval(() => reg.update().catch(() => {}), 3600000);
     }).catch(() => {});
-    let reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded) return; reloaded = true; save(true); setTimeout(() => location.reload(), 150); });
+    // 初めて開いたとき（まだ前の版がないとき）は読み込み直さない。選んだファイルが消えてしまうため
+    let reloaded = false; const hadCtl = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded || !hadCtl) return; reloaded = true; save(true); setTimeout(() => location.reload(), 150); });
   }
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ih = $('#install');
@@ -1515,7 +1668,8 @@ function logSheet() {
 
 /* ================= バックアップ ================= */
 const blobToURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
-async function exportBackup(ids) {
+const renderHomeIf = () => { if (S.view === 'home') renderHome(); };
+async function exportBackup(ids, all) {
   busy('バックアップを作っています…');
   try {
     const out = { app: 'amizu-navi', v: 1, at: new Date().toISOString(), projects: [] };
@@ -1524,16 +1678,18 @@ async function exportBackup(ids) {
       for (const k of ['base', 'orig']) { const b = await Store.getBlob(id + ':' + k); if (b) blobs[k] = await blobToURL(b); }
       out.projects.push({ project: p, blobs });
     }
+    if (all) { prefSet('amizu-lastbk', String(Date.now())); prefSet('amizu-bksnooze', ''); }
     const one = out.projects.length === 1, nm = (one ? out.projects[0].project.name : '編み図ナビ_すべて').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
     const fname = nm + '_' + dayKey() + '.json', file = new File([JSON.stringify(out)], fname, { type: 'application/json' });
     done();
     if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer:coarse)').matches) {
-      try { await navigator.share({ files: [file], title: fname }); toast('バックアップを書き出しました'); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      try { await navigator.share({ files: [file], title: fname }); toast('バックアップを書き出しました'); renderHomeIf(); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
     const url = URL.createObjectURL(file), a = document.createElement('a'); a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
+    renderHomeIf();
     const json = await file.text(), mb = (json.length / 1048576).toFixed(1);
-    const sh = openSheet('<h3>バックアップを書き出しました</h3><p class="note">「' + esc(fname) + '」（約' + mb + 'MB）をダウンロードしました。ファイルが見つからないときは、データをコピーして、読み込む側の「貼り付けて読み込む」に貼り付けてください。</p><div class="rowbtns"><button class="btn" data-c>データをコピー</button><button class="btn pri" data-x>閉じる</button></div>');
+    const sh = openSheet('<h3>バックアップを書き出しました</h3><p class="note">「' + esc(fname) + '」（約' + mb + 'MB）をダウンロードしました。iPhoneでは、共有の画面で「"ファイル"に保存」を選ぶと、iCloud Drive などに残せます。ファイルが見つからないときは、データをコピーして、読み込む側の「貼り付けて読み込む」に貼り付けてください。</p><div class="rowbtns"><button class="btn" data-c>データをコピー</button><button class="btn pri" data-x>閉じる</button></div>');
     sh.querySelector('[data-x]').onclick = closeSheet;
     sh.querySelector('[data-c]').onclick = async () => {
       try { await navigator.clipboard.writeText(json); toast('コピーしました。読み込む側で貼り付けてください', { ms: 4500 }); }
@@ -1556,7 +1712,9 @@ async function importBackup(file, text) {
     done(); await renderHome(); toast(n ? n + '作品を読み込みました' : '読み込める作品がありませんでした', { ms: 4000 });
   } catch (e) { done(); toast('このファイルは編み図ナビのバックアップではないようです', { ms: 4500 }); }
 }
-$('#b-bkall').onclick = async () => { const l = (await Store.list()) || []; if (!l.length) { toast('まだ作品がありません'); return; } exportBackup(l.map(p => p.id)); };
+$('#bk-now').onclick = () => $('#b-bkall').click();
+$('#bk-later').onclick = () => { prefSet('amizu-bksnooze', String(Date.now() + 3 * 864e5)); $('#bk-nudge').classList.add('hidden'); };
+$('#b-bkall').onclick = async () => { const l = (await Store.list()) || []; if (!l.length) { toast('まだ作品がありません'); return; } exportBackup(l.map(p => p.id), true); };
 $('#b-bkin').onclick = () => {
   const sh = openSheet('<h3>バックアップを読み込む</h3><p class="note">編み図ナビで書き出したバックアップから、作品を追加します。今ある作品は消えません。</p><button class="mi" data-f><span class="t">ファイルを選ぶ<small>「…_日付.json」のファイル</small></span></button><button class="mi" data-p><span class="t">貼り付けて読み込む<small>「データをコピー」でコピーしたものを貼り付けます</small></span></button>');
   sh.querySelector('[data-f]').onclick = () => { closeSheet(); $('#f-bk').click(); };
@@ -1612,7 +1770,7 @@ function markTap(sx, sy) {
     const g = blkGrid(p, b), cw = (g.x1 - g.x0) / g.cols;
     if (iy < g.y0 - cw || iy > g.y1 || ix < g.x0 || ix > g.x1) continue;
     const k = Math.round((ix - g.x0) / cw); if (k <= 0 || k >= g.cols) { toast('図の端にはマーカーを置けません'); return; }
-    const mk = marksOf(p, b), had = mk.has(k); if (had) mk.delete(k); else mk.add(k); setMarks(p, b, mk); vib();
+    const mk = marksOf(p, b), had = mk.has(k); if (had) mk.delete(k); else mk.add(k); setMarks(p, b, mk); vib(); beep('mk');
     toast((had ? 'マーカーを外しました' : 'マーカーを置きました') + '（右から' + (g.cols - k) + '目・左から' + k + '目の境目）'); renderKnit(); markBarText(); return;
   }
 }
@@ -1650,6 +1808,8 @@ function autoMarks(p, b) {
     plain.push(!sp && set.size === 1 && PLAIN.has([...set][0]));
   }
   for (let k = 1; k < g.cols; k++) if (plain[k - 1] !== plain[k]) out.add(k);
+  // 単純な目1列だけを挟んで2つ並ぶときは、右側（表段で先に来る方）だけ残す
+  for (let k = 1; k < g.cols - 1; k++) if (out.has(k) && out.has(k + 1) && plain[k]) out.delete(k);
   return { set: out, how: 'sym' };
 }
 function markAuto() {
