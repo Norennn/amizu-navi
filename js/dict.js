@@ -136,5 +136,11 @@ window.SYM = (() => {
   };
   const svgEN = (k, color = '#111', sw = 7) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="color:' + color + '" fill="none" stroke="currentColor" stroke-width="' + sw +
     '" stroke-linecap="round" stroke-linejoin="round">' + EN[k] + '</svg>';
-  return { D, svg, list, ws, EN, svgEN };
+  // 出版社によって形が違う記号の、別の描き方（名前の推測にだけ使う）
+  const ALT = {
+    ktbl: ['<path d="M32 82C44 68 58 46 58 28C58 16 52 12 47 15C40 20 42 48 52 68C57 79 63 85 72 80"/>']
+  };
+  ALT.ptbl = ALT.ktbl.map(b => BAR + '<g transform="translate(18 24) scale(.64)">' + b + '</g>');
+  const svgALT = (k, i) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke="#000" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">' + ALT[k][i] + '</svg>';
+  return { D, svg, list, ws, EN, svgEN, ALT, svgALT };
 })();

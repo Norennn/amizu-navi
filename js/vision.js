@@ -20,6 +20,24 @@ window.Vision = (() => {
     return t + 1;
   }
 
+  function refine(src, g) {
+    const pad = 6, x0 = Math.max(0, Math.floor(g.x0 - pad)), y0 = Math.max(0, Math.floor(g.y0 - pad));
+    const w = Math.min(src.width, Math.ceil(g.x1 + pad)) - x0, h = Math.min(src.height, Math.ceil(g.y1 + pad)) - y0; if (w < 10 || h < 10) return;
+    const L = lumOf(src.getContext('2d').getImageData(x0, y0, w, h).data);
+    const lin = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi; if (xi < 0 || yi < 0 || xi >= w - 1 || yi >= h - 1) return 255;
+      const a = L[yi * w + xi], b = L[yi * w + xi + 1], c = L[(yi + 1) * w + xi], d = L[(yi + 1) * w + xi + 1]; return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy; };
+    const axis = (A, B, n, oA, oB, horiz) => {
+      const pitch = (B - A) / n, step = Math.max(2, (oB - oA) / 300), best = { s: -1, a: A, b: B };
+      for (let da = -3; da <= 3; da += 0.5) for (let db = -3; db <= 3; db += 0.5) {
+        const a = A + da, b = B + db, p = (b - a) / n; if (Math.abs(p - pitch) > pitch * 0.02) continue; let sc = 0;
+        for (let k = 0; k <= n; k++) { const pos = a + k * p; for (let o = oA + step / 2; o < oB; o += step) sc += 255 - (horiz ? lin(o - x0, pos - y0) : lin(pos - x0, o - y0)); }
+        if (sc > best.s) { best.s = sc; best.a = a; best.b = b; }
+      }
+      return best;
+    };
+    const v = axis(g.x0, g.x1, g.cols, g.y0, g.y1, false); g.x0 = v.a; g.x1 = v.b;
+    const hh = axis(g.y0, g.y1, g.rows, g.x0, g.x1, true); g.y0 = hh.a; g.y1 = hh.b;
+  }
   /* ---- 傾きの補正（スキャンが少し傾いているとき） ---- */
   function skewAngle(src) {
     const { c } = scaled(src, 1000), W = c.width, H = c.height;
@@ -55,7 +73,7 @@ window.Vision = (() => {
         if (cs < 0 || j - last > gap + 1) { cs = j; }
         last = j; if (last - cs > be - bs) { bs = cs; be = last; }
       }
-      if (be - bs + 1 >= Math.max(30, 0.1 * M)) {
+      if (be - bs + 1 >= Math.max(30, 0.04 * M)) {
         // 罫線は途切れずに続く。破線のように並んだ記号（裏目の「—」の列など）は除く
         let on = 0; for (let j = bs; j <= be; j++) on += horiz ? bin[i * W + j] : bin[j * W + i];
         out.push({ i, s: bs, e: be, cov: on / (be - bs + 1) });
@@ -69,12 +87,18 @@ window.Vision = (() => {
       else merged.push({ sum: r.i, n: 1, last: r.i, s: r.s, e: r.e });
     }
     const lines = merged.map(m => ({ p: m.sum / m.n, s: m.s, e: m.e }));
-    let best = null;
-    for (const a of lines) {
-      const g = lines.filter(b => (Math.min(a.e, b.e) - Math.max(a.s, b.s)) / Math.max(a.e - a.s, b.e - b.s) >= 0.9);
-      if (!best || g.length > best.length || (g.length === best.length && (a.e - a.s) > (best[0].e - best[0].s))) best = g;
-    }
-    if (!best || best.length < 3) return null;
+    // 同じ長さの線の集まり（＝1つの表）ごとに調べる。ページ全体の薄い方眼と、小さな編み図が両方あっても見落とさない
+    const fams = [], used = new Set();
+    const ov = (a, b) => (Math.min(a.e, b.e) - Math.max(a.s, b.s)) / Math.max(a.e - a.s, b.e - b.s) >= 0.9;
+    const cands = lines.map(a => ({ a, g: lines.filter(b => ov(a, b)) })).sort((x, y) => y.g.length - x.g.length || (y.a.e - y.a.s) - (x.a.e - x.a.s));
+    for (const c of cands) { if (used.has(c.a) || c.g.length < 3) continue; const g = c.g.filter(l => !used.has(l)); if (g.length < 3) continue; g.forEach(l => used.add(l)); fams.push(g); if (fams.length >= 4) break; }
+    if (!fams.length) return null;
+    const blocks = [];
+    for (const best of fams) { const r = famBlocks(best); if (r) blocks.push(...r); }
+    if (!blocks.length) return null;
+    blocks.sort((x, y) => y.count - x.count);
+    return { blocks, a: blocks[0].a, b: blocks[0].b, count: blocks[0].count, s: blocks[0].s, e: blocks[0].e };
+    function famBlocks(best) {
     const pos = best.map(l => l.p).sort((a, b) => a - b);
     const diffs = []; for (let i = 1; i < pos.length; i++) if (pos[i] - pos[i - 1] > 3) diffs.push(pos[i] - pos[i - 1]);
     if (!diffs.length) return null;
@@ -96,25 +120,94 @@ window.Vision = (() => {
       if (pos[i] - pos[i - 1] > base * 1.5 && empty(pos[i - 1], pos[i])) { segs.push(cur); cur = [pos[i]]; } else cur.push(pos[i]);
     }
     segs.push(cur);
-    const blocks = segs.filter(q => q.length >= 2).map(q => ({ a: q[0], b: q[q.length - 1], count: Math.round((q[q.length - 1] - q[0]) / base) }))
-      .filter(q => q.count >= 1).sort((x, y) => y.count - x.count);
-    if (!blocks.length) return null;
-    return { blocks, a: blocks[0].a, b: blocks[0].b, count: blocks[0].count, s: s0, e: e0 };
+    // マスの数は、隣り合う線の間隔ごとに数えて足す（全体の長さ÷間隔だと、少しのずれが積み重なる）
+    const cnt = q => { let n = 0; for (let i = 1; i < q.length; i++) n += Math.round((q[i] - q[i - 1]) / base); return Math.max(1, n); };
+    // 線の位置に直線を当てはめて、間隔と端を決め直す（太い二重線や、別の表の線が混じっても全体がずれない）
+    const fit = q0 => {
+      // 太い線が2本に分かれて見つかったときは1本にまとめる
+      const q = []; for (const p of q0) { if (q.length && p - q[q.length - 1] < base * 0.4) q[q.length - 1] = (q[q.length - 1] + p) / 2; else q.push(p); }
+      let ks = [0]; for (let i = 1; i < q.length; i++) ks.push(ks[i - 1] + Math.max(1, Math.round((q[i] - q[i - 1]) / base)));
+      let pts = q.map((p, i) => [ks[i], p]), A = q[0], P = base;
+      for (let it = 0; it < 3; it++) {
+        const n = pts.length; if (n < 2) break; let sk = 0, sp = 0, skk = 0, skp = 0;
+        for (const [k, p] of pts) { sk += k; sp += p; skk += k * k; skp += k * p; }
+        const den = n * skk - sk * sk; if (!den) break; P = (n * skp - sk * sp) / den; A = (sp - P * sk) / n;
+        const keep = pts.filter(([k, p]) => Math.abs(A + P * k - p) <= 0.3 * base); if (keep.length === pts.length || keep.length < 2) break; pts = keep;
+      }
+      const kmin = Math.min(...pts.map(x => x[0])), kmax = Math.max(...pts.map(x => x[0]));
+      return { a: A + P * kmin, b: A + P * kmax, count: kmax - kmin };
+    };
+    const blocks = segs.filter(q => q.length >= 2).map(q => { const f = q.length >= 4 ? fit(q) : { a: q[0], b: q[q.length - 1], count: cnt(q) }; return { a: f.a, b: f.b, count: f.count, s: s0, e: e0 }; })
+      .filter(q => q.count >= 1);
+    return blocks;
+    }
   }
   function detectGrid(src) {
     const { c, s } = scaled(src, 1400), W = c.width, H = c.height;
     const L = lumOf(c.getContext('2d').getImageData(0, 0, W, H).data);
-    const t = Math.min(otsu(L), 200), bin = new Uint8Array(L.length);
-    for (let i = 0; i < L.length; i++) bin[i] = L[i] < t ? 1 : 0;
-    const h = lineSet(bin, W, H, true), v = lineSet(bin, W, H, false);
+    const t = Math.min(otsu(L), 200);
+    // 罫線は「上下（左右）より細く濃い」線として探す。色で塗ったマス（編み込み模様）の中の罫線も見つかる
+    const binH = new Uint8Array(L.length), binV = new Uint8Array(L.length);
+    const at = (x, y) => L[y * W + x];
+    for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
+      const v = at(x, y); if (v >= 235) continue; const dark = v < t;
+      const rh = v <= Math.min(at(x, y - 2), at(x, y + 2)) - 18 || v <= Math.min(at(x, y - 3), at(x, y + 3)) - 18;
+      const rv = v <= Math.min(at(x - 2, y), at(x + 2, y)) - 18 || v <= Math.min(at(x - 3, y), at(x + 3, y)) - 18;
+      // 白い紙の上の濃い線はそのまま。色の付いた所では、周りより濃い細い線だけ
+      const paperH = Math.max(at(x, y - 3), at(x, y + 3)) >= v + 50, paperV = Math.max(at(x - 3, y), at(x + 3, y)) >= v + 50;
+      if (rh || (dark && paperH)) binH[y * W + x] = 1;
+      if (rv || (dark && paperV)) binV[y * W + x] = 1;
+    }
+    const h = lineSet(binH, W, H, true), v = lineSet(binV, W, H, false);
     if (!h || !v) return null;
     const all = [];
+    // 罫線が途切れている段・目（「≈」で省略した部分など）で図を分ける
+    const gapSplit = (A, B, binX, horizA) => {
+      // A の各区間（段または目）で、B の線が横切っているか
+      const nA = A.count, nB = B.count, out = []; let cur = null;
+      for (let k = 0; k < nA; k++) {
+        const p0 = A.a + k * (A.b - A.a) / nA, p1 = p0 + (A.b - A.a) / nA; let hit = 0, tot = 0;
+        for (let j = 1; j < nB; j++) {
+          const q = Math.round(B.a + j * (B.b - B.a) / nB); let on = 0, n = 0;
+          for (let u = Math.round(p0 + (p1 - p0) * 0.25); u <= p1 - (p1 - p0) * 0.25; u++) {
+            n++; let d = 0; for (let w = -1; w <= 1 && !d; w++) d = horizA ? binX[u * W + q + w] : binX[(q + w) * W + u]; on += d;
+          }
+          tot++; if (n && on / n >= 0.6) hit++;
+        }
+        const gap = tot >= 3 && hit / tot < 0.3;
+        if (!gap) { if (!cur) { cur = { a: p0, b: p1, count: 0 }; out.push(cur); } cur.b = p1; cur.count++; } else cur = null;
+      }
+      return out;
+    };
     for (const hb of h.blocks) for (const vb of v.blocks) {
-      const g = { x0: vb.a / s, x1: vb.b / s, y0: hb.a / s, y1: hb.b / s, rows: hb.count, cols: vb.count };
-      if (g.x1 - g.x0 >= 20 && g.y1 - g.y0 >= 20) all.push(g);
+      for (const hs0 of gapSplit(hb, vb, binV, true)) for (const vs0 of gapSplit(vb, hb, binH, false)) {
+        // 同じ間隔で罫線が続いていれば、図の端を外へ広げる（凡例の括弧や破線で端の線が短く見えるとき）
+        const hs = { ...hs0 }, vs = { ...vs0 };
+        const cov = (pos, lo, hi, vert) => { const q = Math.round(pos); if (q < 2 || q >= (vert ? W : H) - 2) return 0; let on = 0, n = 0;
+          for (let u = Math.round(lo); u <= hi; u++) { n++; let d = 0; for (let w = -1; w <= 1 && !d; w++) d = vert ? binV[u * W + q + w] : binH[(q + w) * W + u]; on += d; } return n ? on / n : 0; };
+        for (let side = 0; side < 4; side++) {
+          for (let guard = 0; guard < 200; guard++) {
+            const A = side < 2 ? vs : hs, B = side < 2 ? hs : vs, P = (A.b - A.a) / A.count, nx = side % 2 ? A.b + P : A.a - P;
+            if (cov(nx, B.a, B.b, side < 2) < 0.75) break;
+            if (side % 2) A.b = nx; else A.a = nx; A.count++;
+          }
+        }
+        const g = { x0: vs.a / s, x1: vs.b / s, y0: hs.a / s, y1: hs.b / s, rows: hs.count, cols: vs.count };
+        const asp = ((g.x1 - g.x0) / g.cols) / ((g.y1 - g.y0) / g.rows);
+        if (g.x1 - g.x0 >= 20 && g.y1 - g.y0 >= 20 && g.rows >= 1 && g.cols >= 1 && asp > 0.45 && asp < 2.5) all.push(g);
+      }
     }
     if (!all.length) return null;
     all.sort((a, b) => b.rows * b.cols - a.rows * a.cols);
+    // 大きなマスの中に細かい表がある（ページ全体の方眼の上に編み図が載っている）ときは、細かい方を先に
+    const pitch = q => Math.min((q.x1 - q.x0) / q.cols, (q.y1 - q.y0) / q.rows);
+    for (let i = 1; i < all.length; i++) {
+      const A = all[0], B = all[i];
+      if (B.rows * B.cols >= 16 && pitch(B) < pitch(A) * 0.4 && B.x0 >= A.x0 - 4 && B.x1 <= A.x1 + 4 && B.y0 >= A.y0 - 4 && B.y1 <= A.y1 + 4) { all.splice(i, 1); all.unshift(B); i = 0; }
+    }
+    // 元の解像度で、罫線のいちばん濃い位置に端を合わせ直す（縮小した画像で探すと1画素ほどずれる）
+    try { for (const q of all.slice(0, 6)) refine(src, q); } catch (e) {}
+    { const seen = new Set(); for (let i = all.length - 1; i >= 0; i--) { const q = all[i], key = [q.x0, q.y0, q.rows, q.cols].map(Math.round).join(','); if (seen.has(key)) all.splice(i, 1); else seen.add(key); } }
     const g = all[0]; g.alts = all.slice(0, 6).map(q => ({ x0: q.x0, x1: q.x1, y0: q.y0, y1: q.y1, rows: q.rows, cols: q.cols }));
     return g;
   }
@@ -308,8 +401,28 @@ window.Vision = (() => {
         if (dx || dy) { al = new Uint8Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (bits[y * N + x]) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < N && ny < N) al[ny * N + nx] = 1; } cnt = 0; for (const b of al) cnt += b; }
       }
       const fi = r * g.cols + c, fc = pal.cls[fi];
-      if (pal.gray === fc && flat[fi]) { blank = true; nocell = true; }
       out.push(Object.assign(normStroke(al), { raw: al, rawCnt: cnt, blank: blank || false, nocell, fc, fill: fills[fi] }));
+    }
+    // 灰色のマスの意味を決める：記号が描かれていれば強調の色付け、図の端からつながる無地なら「目がない」、それ以外は編み込みの色
+    if (pal.gray >= 0) {
+      const gi = []; out.forEach((f, i) => { if (f.fc === pal.gray) gi.push(i); });
+      const inkFrac = gi.filter(i => !out[i].blank).length / Math.max(1, gi.length);
+      if (inkFrac > 0.3) { for (const i of gi) out[i].fc = 1 - pal.gray; }
+      else {
+        const isG = new Uint8Array(out.length); for (const i of gi) isG[i] = 1;
+        const seen = new Uint8Array(out.length); let edge = 0;
+        for (const st of gi) {
+          if (seen[st]) continue; const comp = [st]; seen[st] = 1; let touch = false;
+          for (let q = 0; q < comp.length; q++) {
+            const i = comp[q], r = Math.floor(i / g.cols), c = i % g.cols; if (c === 0 || c === g.cols - 1) touch = true;
+            for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const rr = r + dr, cc = c + dc; if (rr < 0 || cc < 0 || rr >= g.rows || cc >= g.cols) continue; const j = rr * g.cols + cc; if (isG[j] && !seen[j]) { seen[j] = 1; comp.push(j); } }
+          }
+          if (touch) edge += comp.length;
+        }
+        if (edge >= gi.length * 0.6) { for (const i of gi) if (flat[i]) { out[i].blank = true; out[i].nocell = true; } }
+        else pal.colorwork = true;
+      }
+      pal.gray = -1;
     }
     // 編み込み模様かどうか：薄い色で塗られ、記号も描かれているマスは「繰り返し範囲の色付け」などの強調。
     // 色のマスがごく少ないとき（一部だけ色付け）も編み込みとはみなさない
@@ -350,7 +463,9 @@ window.Vision = (() => {
           let cnt = 0; for (const b of bits) cnt += b;
           const i0 = r * g.cols + c;
           for (let k = c; k <= e; k++) out[r * g.cols + k].inSpan = true;
-          out.spans.push({ gi: r, c, len, i0, f: { bits, dil: dilateWH(bits, W2, H2), cnt, w: W2, h: H2 } });
+          // 交差の上下を見分けるための、細かい（3倍の）画像
+          const hb = sample(ox + c * cw + cw * 0.04, oy + (r + 0.14) * chh, ox + (e + 1) * cw - cw * 0.04, oy + (r + 0.86) * chh, W2 * 3, H2 * 3);
+          out.spans.push({ gi: r, c, len, i0, f: { bits, dil: dilateWH(bits, W2, H2), cnt, w: W2, h: H2, hi: { bits: hb, w: W2 * 3, h: H2 * 3, k: 3 } } });
         }
         c = e + 1;
       }
@@ -445,10 +560,21 @@ window.Vision = (() => {
     return f._m;
   }
   // 似ていても、左右反転した方がずっとよく合うなら別の記号（左上と右上など）
+  // 1〜2画素ずらして比べる（段の高さの端数で、記号の位置が少しずれたとき）
+  function shiftF(f, dx, dy) {
+    const sh = a => { const o = new Uint8Array(N * N); for (let y = 0; y < N; y++) { const yy = y - dy; if (yy < 0 || yy >= N) continue; for (let x = 0; x < N; x++) { const xx = x - dx; if (xx >= 0 && xx < N && a[yy * N + xx]) o[y * N + x] = 1; } } return o; };
+    return Object.assign({}, f, { bits: sh(f.bits), dil: sh(f.dil) });
+  }
+  function nearShift(f, rep, thr) {
+    let best = near(f, rep, thr);
+    if (!f.bits || f.bits.length !== N * N) return best;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx || dy) best = Math.min(best, near(f, shiftF(rep, dx, dy), thr));
+    return best;
+  }
   function near(f, rep, thr) {
     if (Math.max(f.cnt, rep.cnt) > 1.8 * Math.min(f.cnt, rep.cnt) + 4) return 1e9;
     // 塗りつぶした丸（伏せ目）と小さな点（英語の裏目）など、元の大きさがはっきり違うものは別
-    if (f.rawCnt != null && rep.rawCnt != null && Math.max(f.rawCnt, rep.rawCnt) > 2.2 * Math.min(f.rawCnt, rep.rawCnt) + 6) return 1e9;
+    if (f.rawCnt != null && rep.rawCnt != null && Math.max(f.rawCnt, rep.rawCnt) > 2.2 * Math.min(f.rawCnt, rep.rawCnt) + 6 && Math.abs(f.rawCnt - rep.rawCnt) > N * N * 0.08) return 1e9;
     const dd = dist2(f, rep); if (dd >= thr) return 1e9;
     if (dd > 0.015 && dist2(f, mirror(rep)) < dd * 0.5) return 1e9;
     return dd;
@@ -481,6 +607,15 @@ window.Vision = (() => {
       if (bd < thr * 1.2) assign[i] = best;
     }
     gs = build(feats, Array.from(assign));
+    // 代表どうしがよく似たまとまりは1つにする（印刷のにじみで同じ記号が2つに分かれたとき）
+    for (let pass = 0; pass < 3; pass++) {
+      let merged = false;
+      for (let a = 0; a < gs.length && !merged; a++) for (let b = a + 1; b < gs.length && !merged; b++) {
+        const A = gs[a], B = gs[b]; if (!A || !B || !A.count || !B.count || A.blank || B.blank || A.span || B.span || A.fc !== B.fc) continue;
+        if (nearShift(A.p, B.p, thr * 0.6) < thr * 0.6) { for (let i = 0; i < n; i++) if (assign[i] === b) assign[i] = a; merged = true; }
+      }
+      if (!merged) break; gs = build(feats, Array.from(assign));
+    }
     const order = gs.map((G, g) => g).filter(g => gs[g] && gs[g].count).sort((a, b) => gs[b].cells - gs[a].cells);
     const remap = new Map(); order.forEach((g, k) => remap.set(g, k));
     return { assign: Array.from(assign, g => remap.get(g)), groups: order.map(g => gs[g]) };
@@ -496,7 +631,8 @@ window.Vision = (() => {
       if (!m.length) return { count: 0, cells: 0, blank: true, rep: 0, p: null };
       if (spansOf[g].length && feats[m[0]].inSpan) {
         const l = spansOf[g];
-        return { count: l.length, cells: m.length, span: l[0].len, rep: l[0].i0, p: protoF(l.map(s => s.f)) };
+        const pp = protoF(l.map(s => s.f)); if (l[0].f.hi) { const hp = protoF(l.map(s => s.f.hi)); pp.hi = { bits: hp.bits, w: hp.w, h: hp.h, k: 3 }; }
+        return { count: l.length, cells: m.length, span: l[0].len, rep: l[0].i0, p: pp };
       }
       const singles = m.filter(i => !feats[i].inSpan), f0 = feats[singles[0] ?? m[0]];
       const col = feats.colorwork && feats.palette ? feats.palette[f0.fc || 0] : null;
@@ -519,14 +655,15 @@ window.Vision = (() => {
      それぞれの向きでいちばん長い線を探し、2本が交わるところのすぐ横にインクがあるかを見る。
      上の線は交わるところでも途切れず、下の線はそこで切れている。戻り値 {up, down}：交点の近くのインクの割合 */
   function crossTop(f) {
-    const W = f.w, H = f.h, b = f.bits, at = (x, y) => x >= 0 && y >= 0 && x < W && y < H && b[y * W + x];
-    const near = (x, y) => at(x, y) || at(x, y - 1) || at(x, y + 1);
+    if (f.hi) f = f.hi;
+    const W = f.w, H = f.h, b = f.bits, K = f.k || 1, at = (x, y) => x >= 0 && y >= 0 && x < W && y < H && b[y * W + x];
+    const near = (x, y) => { for (let d = -K; d <= K; d++) if (at(x, y + d)) return true; return false; };
     const lineY = (L, x) => L.dir > 0 ? (H - 1) - (x - L.o) * L.sl : (x - L.o) * L.sl;
     const fit = dir => {
       let best = null;
       for (const k of [0.6, 0.8, 1, 1.25, 1.6, 2, 2.6]) {
         const sl = H / W * k;
-        for (let o = -W * 3; o <= W * 3; o += 0.5) {
+        for (let o = -W * 3; o <= W * 3; o += 0.5 * K) {
           const L = { dir, sl, o }; let n = 0;
           for (let x = 0; x < W; x++) { const y = Math.round(lineY(L, x)); if (y >= 0 && y < H && at(x, y)) n++; }
           if (!best || n > best.n) best = { ...L, n };
@@ -535,10 +672,12 @@ window.Vision = (() => {
       return best;
     };
     const U = fit(1), D = fit(-1);
-    if (!U || !D || U.n < 4 || D.n < 4) return { up: 0, down: 0 };
+    if (!U || !D || U.n < 4 * K || D.n < 4 * K) return { up: 0, down: 0 };
     // 交点：(H-1) - (x-oU)*sU = (x-oD)*sD
     const xi = ((H - 1) + U.o * U.sl + D.o * D.sl) / (U.sl + D.sl);
-    const side = L => { let n = 0, t = 0; for (let d = 2; d <= 6; d++) for (const sx of [-1, 1]) { const x = Math.round(xi + sx * d), y = Math.round(lineY(L, x)); if (x < 0 || x >= W || y < 0 || y >= H) continue; t++; if (near(x, y)) n++; } return t ? n / t : 0; };
+    // 交点のまわりで、線の上にインクがどれだけあるか（下に潜る線は交点の近くで途切れる）
+    const d0 = Math.max(2, Math.round(W * 0.04)), d1 = Math.max(d0 + 4, Math.round(W * 0.16));
+    const side = L => { let n = 0, t = 0; for (let d = d0; d <= d1; d++) for (const sx of [-1, 1]) { const x = Math.round(xi + sx * d), y = Math.round(lineY(L, x)); if (x < 0 || x >= W || y < 0 || y >= H) continue; t++; if (at(x, y) || at(x, y - 1) || at(x, y + 1)) n++; } return t ? n / t : 0; };
     return { up: side(U), down: side(D) };
   }
   /* ---- 名前の推測（辞書の絵と比べる） ---- */
@@ -600,7 +739,16 @@ window.Vision = (() => {
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { let s = 0; for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 4; xx++) s += D[((j * 4 + yy) * c.width + i * 4 + xx) * 4]; bits[j * N + i] = s / 16 < 140 ? 1 : 0; }
       en[k] = Object.assign(normT(bits), { rawN: norm(bits) });
     }
-    res.en = en; res.spanT = spanT; tpl = res; return res;
+    const alt = {};
+    for (const k of Object.keys(SYM.ALT || {})) for (let i = 0; i < SYM.ALT[k].length; i++) {
+      const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SYM.svgALT(k, i));
+      try { await img.decode(); } catch (e) { continue; }
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      const D = x.getImageData(0, 0, c.width, c.height).data, bits = new Uint8Array(N * N);
+      for (let j = 0; j < N; j++) for (let ii = 0; ii < N; ii++) { let s = 0; for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 4; xx++) s += D[((j * 4 + yy) * c.width + ii * 4 + xx) * 4]; bits[j * N + ii] = s / 16 < 140 ? 1 : 0; }
+      (alt[k] = alt[k] || []).push(Object.assign(normT(bits), { rawN: norm(bits) }));
+    }
+    res.alt = alt; res.en = en; res.spanT = spanT; tpl = res; return res;
   }
   // ●のような塗りつぶした丸か（中が詰まっていて、縦横がほぼ同じ）
   const FILLED = new Set(['kbob', 'bo', 'bop', 'slst', 'bob']);
@@ -641,9 +789,13 @@ window.Vision = (() => {
     const p = solid ? norm(group.p.raw || group.p.bits) : normT(group.p.raw || group.p.bits);
     const en = style === 'en' && T.en ? T.en : null, rawFrac = (group.p.rawCnt || 0) / (N * N);
     const score = (t, k) => { t = solid && t.rawN ? t.rawN : t; let dd = dist2(p, t); if (dd > 0.05 && dist2(p, mirror(t)) < dd * 0.5) dd += 0.5; if (FILLED.has(k) && !solid) dd += 0.5; return dd; };
+    // 上に横棒がある記号（裏目の〜）は、上の方に長い横線がないなら遠ざける
+    const pb = p.bits || p, topBar = (() => { for (let y = 0; y < Math.round(N * 0.3); y++) { let run = 0, best = 0; for (let x = 0; x < N; x++) { run = pb[y * N + x] ? run + 1 : 0; if (run > best) best = run; } if (best >= N * 0.55) return true; } return false; })();
     for (const d of SYM.list(craft)) {
       if (!T[d.k] || d.span || d.k === 'same' || d.k === 'care' || d.k === 'cable') continue;
       let dd = score(T[d.k], d.k);
+      for (const t of (T.alt && T.alt[d.k]) || []) dd = Math.min(dd, score(t, d.k));
+      if (!topBar && d.body && d.body.startsWith('<path d="M18 11H82"/>')) dd += 0.1;
       if (en && en[d.k]) { let de = score(en[d.k], d.k === 'p' ? 'bo' : d.k); if (d.k === 'p' && solid) de = rawFrac < 0.12 ? de - 0.3 : de + 0.3; dd = Math.min(dd, de); }
       // 英語式では、小さな黒い点は裏目。大きな丸は伏せ目や玉編み
       if (en && solid && rawFrac < 0.12 && d.k !== 'p') dd += 0.2;

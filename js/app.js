@@ -758,10 +758,11 @@ function renderSetup() {
     '<div class="sec" id="s1"><h3><i>1</i>' + (round ? '中心と段' : '範囲とマス目') + '</h3><p class="desc">' +
     (round ? '黄色い丸の一つを編み図の中心に、もう一つを一番外側の段に合わせ、段数を入れてください。' :
       S.auto ? '罫線から自動で読み取りました。重ねた線がマス目とずれていないか確認してください。ずれていたら、黄色い丸で四隅を合わせます。' :
-        'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。') + '</p>' +
+        'マス目を自動で見つけられませんでした。黄色い丸を編み図の四隅に合わせ、段数と目数を入れてください。' +
+        '<br>マス目のない記号図（かぎ針の記号図など）は、記号を自動では読めません。「段だけで使う」を押すと、段の帯と段数の管理だけで使えます。') + '</p>' +
     '<div class="stage" id="g-stage"><canvas id="g-cv"></canvas></div>' +
     '<div class="steppers">' + (round ? stepper('st-rows', '段数', p.round.rows) : stepper('st-rows', '段数', p.grid.rows) + stepper('st-cols', '目数', p.grid.cols)) + '</div>' +
-    '<div class="bar">' + (round ? '' : '<button class="btn" id="s-redetect">自動で読み取り直す</button>') +
+    '<div class="bar">' + (round ? '' : '<button class="btn" id="s-redetect">自動で読み取り直す</button>') + (!round && !S.auto && p.grid.cols > 1 ? '<button class="btn" id="s-rowsonly">段だけで使う</button>' : '') +
     (!round && p.grid.alts && p.grid.alts.length > 1 ? '<button class="btn" id="s-alt">別の図のブロックを使う（' + (altIndex() + 1) + '/' + p.grid.alts.length + '）</button>' : '') +
     '<button class="btn ghost" id="s-full">' + (S.full ? '図の範囲に寄せる' : 'ページ全体を表示') + '</button><button class="btn ghost" id="s-warp">写真のゆがみを直す</button></div>' +
     (round ? '' : '<p class="tip">マスをタップすると、そのマスの記号を個別に直せます。</p>') + '</div>' +
@@ -901,6 +902,7 @@ $('#setup').addEventListener('click', e => {
   }
   const sp = t.closest('[data-step]');
   if (sp) { const inp = $('#' + sp.dataset.step); inp.value = clamp((+inp.value || 1) + +sp.dataset.d, 1, +inp.max || 400); inp.dispatchEvent(new Event('change', { bubbles: true })); return; }
+  if (t.closest('#s-rowsonly')) { p.grid.cols = 1; p.xb = []; delete p.seq; renderSetup(); gridChanged(); toast('目数を1にしました。黄色い丸で上下の端を合わせ、段数を入れてください。'); return; }
   if (t.closest('#s-redetect')) { const g = Vision.detectGrid(baseCanvas()); if (!g) { toast('マス目を見つけられませんでした。四隅を手で合わせてください。'); return; } p.grid = g; p.xb = []; delete p.seq; S.auto = true; renderSetup(); gridChanged(); toast('読み取り直しました'); return; }
   if (t.closest('#s-alt')) { const a = p.grid.alts, n = a[(altIndex() + 1) % a.length]; p.grid = { ...n, alts: a }; p.xb = []; delete p.seq; S.selG = -1; renderSetup(); gridChanged(); toast('別の図のブロックに切り替えました（' + n.rows + '段×' + n.cols + '目）'); return; }
   if (t.closest('#s-full')) { S.full = !S.full; renderSetup(); return; }
@@ -1094,7 +1096,7 @@ function runsHTML(info, stitch) {
     const txt = (u.col ? plainK || u.lab.length <= 2 : lab.length <= 2) ? lab + u.n : (u.n > 1 ? lab + '×' + u.n : lab);
     h += (sep ? '<span class="sep">・</span>' : '') + '<span class="' + (stitch >= u.start && stitch <= u.end ? 'now' : '') + '">' + (u.col ? '<i class="csw" style="background:' + hexOf(u.col) + '"></i>' : '') + esc(txt) + '</span>'; sep = true;
   }
-  return h || '<span style="opacity:.7">この段には編む目がありません</span>';
+  return h || '<span style="opacity:.7">' + (S.p && S.p.grid && S.p.grid.cols === 1 ? '段だけで使っています。編み図の記号を見ながら編んでください' : 'この段には編む目がありません') + '</span>';
 }
 function rowNotes(info) {
   const set = new Set();
@@ -1607,7 +1609,8 @@ if (window.AMIZU_PWA) {
       reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); }); });
       setInterval(() => reg.update().catch(() => {}), 3600000);
     }).catch(() => {});
-    let reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded) return; reloaded = true; save(true); setTimeout(() => location.reload(), 150); });
+    // 初めて開いたとき（まだ前の版がないとき）は読み込み直さない。選んだファイルが消えてしまうため
+    let reloaded = false; const hadCtl = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded || !hadCtl) return; reloaded = true; save(true); setTimeout(() => location.reload(), 150); });
   }
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ih = $('#install');
