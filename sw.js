@@ -1,5 +1,5 @@
 /* 編み図ナビ：オフラインで動かすためのサービスワーカー */
-const VER = 'amizu-b9977fc4de', FONT = 'amizu-fonts';
+const VER = 'amizu-278adde0db', FONT = 'amizu-fonts';
 const SHELL = ["./", "index.html", "manifest.webmanifest", "js/dict.js", "js/vision.js", "js/store.js", "js/app.js", "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png"];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VER).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => { e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== VER && k !== FONT) await caches.delete(k); await self.clients.claim(); })()); });

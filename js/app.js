@@ -345,6 +345,14 @@ async function renderHome() {
   const list = ((await Store.list()) || []).sort((a, b) => (b.lastKnit || b.updated) - (a.lastKnit || a.updated));
   $('#savenote').textContent = Store.persistent ? 'データはこの端末のブラウザにだけ保存されます。ほかの端末とは同期しません。' : 'この表示環境ではデータを保存できません。ページを閉じると進捗が消えます。';
   $('#empty').classList.toggle('hidden', list.length > 0);
+  // バックアップのお知らせ：最後のバックアップから14日以上たち、そのあと編んだ作品があるとき
+  {
+    const last = +prefGet('amizu-lastbk') || 0, snooze = +prefGet('amizu-bksnooze') || 0, now = Date.now(), DAY = 864e5;
+    const knitAfter = list.some(p => (p.lastKnit || p.updated || 0) > last), first = Math.min(...list.map(p => p.created || now));
+    const show = Store.persistent && list.length && knitAfter && now - (last || first) >= 14 * DAY && now > snooze;
+    const nb = $('#bk-nudge'); nb.classList.toggle('hidden', !show);
+    if (show) nb.querySelector('p').textContent = last ? '最後のバックアップから' + Math.floor((now - last) / DAY) + '日たちました。' : 'まだバックアップしていません。';
+  }
   $('#plist').innerHTML = list.map(p => {
     const R = total(p), dn = p.finished ? R : Math.max(0, p.row - 1), f = R ? dn / R : 0, C = 2 * Math.PI * 17;
     const ring = '<svg class="ring" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="17" fill="none" stroke="var(--line)" stroke-width="6"/><circle cx="22" cy="22" r="17" fill="none" stroke="' +
@@ -1056,7 +1064,7 @@ function renderStrip(box, r, o = {}) {
   const stitch = o.stitch === undefined ? p.stitch : o.stitch;
   box.innerHTML = '<div class="stripcard' + (o.flip ? ' flip' : '') + '"><div class="strip"><div class="strip-in" style="width:' + W + 'px;height:' + (chs + 14) + 'px"><canvas style="width:' + W + 'px;height:' + chs + 'px"></canvas>' +
     (stitch >= 0 ? '<div class="mark"></div>' : '') + '</div></div><div class="legend">' + (info.ws ? '<span><i></i>裏段用に置き換えた目</span>' : '') + '<span>' + (info.rtl ? '← 右から編む' : '→ 左から編む') + '</span>' +
-    (stitch >= 0 ? '<span>目をタップすると「今ここ」が動きます</span>' : '') + '</div></div>';
+    (stitch >= 0 ? (() => { const md = nextMarkDist(info, stitch); return (md ? '<span class="mkd">◆ マーカーまで あと' + md + '目</span>' : '') + '<span>目をタップすると「今ここ」が動きます</span>'; })() : '') + '</div></div>';
   const cv = box.querySelector('canvas'), d = dpr(); cv.width = W * d; cv.height = chs * d;
   const x = cv.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); x.fillStyle = '#fff'; x.fillRect(0, 0, W, chs);
   info.cells.forEach((cell, i) => {
@@ -1099,6 +1107,29 @@ function setFocus(on, quiet) {
 }
 $('#z-focus').onclick = () => setFocus(!S.focus);
 $('#k-memochip').onclick = () => memoSheet();
+/* 目を1つずつ進める（札のタップ・ペダル）。段の最後の目で進めると＋1段 */
+function markBetween(mk, a, b) { if (!mk.size || !a || !b) return false; const k = Math.max(a.c, b.c); return Math.abs(a.c - b.c) === (a.c < b.c ? a.len : b.len) && mk.has(k); }
+function nextMarkDist(info, stitch) {
+  const mk = marksOf(S.p, info.blk || 0); if (!mk.size) return null; const n = info.cells.length; let sum = 0;
+  for (let w = clamp(stitch, 0, n - 1); w < n; w++) { const u = info.cells[info.order[w]]; sum += u.len; if (w + 1 < n && markBetween(mk, u, info.cells[info.order[w + 1]])) return sum; }
+  return null;
+}
+function stepStitch(d) {
+  const p = S.p; if (!p || RND(p) || p.finished || isCastOn(p, p.row)) { if (d > 0) go(1); else if (p && !p.finished) go(-1); return; }
+  const info = rowInfo(p.row), n = info.cells.length, cur = clamp(p.stitch, 0, n - 1);
+  if (d > 0 && cur >= n - 1) { go(1); return; }
+  if (d < 0 && cur <= 0) { toast('段のはじめの目です'); return; }
+  const nx = cur + d, mk = marksOf(p, info.blk || 0), a = info.cells[info.order[cur]], b = info.cells[info.order[nx]];
+  p.stitch = nx; save(); renderKnit();
+  if (d > 0 && markBetween(mk, a, b)) { beep('mk'); vib(); toast('マーカーを移します'); } else beep('st');
+}
+{
+  const c = $('#k-stchip'); let t = 0, long = false;
+  c.addEventListener('pointerdown', () => { long = false; t = setTimeout(() => { long = true; stepStitch(-1); }, 600); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => c.addEventListener(ev, () => clearTimeout(t)));
+  c.addEventListener('click', () => { if (long) { long = false; return; } stepStitch(1); });
+  c.addEventListener('contextmenu', e => e.preventDefault());
+}
 function openKnit() {
   const p = S.p; show('knit'); $('#k-title').textContent = p.name; S.hist = []; markMode(false, true);
   setFocus(prefGet('amizu-focus') === '1', true);
@@ -1144,7 +1175,10 @@ function renderKnit(o = {}) {
   const stc = $('#k-stchip'), showSt = !round && !p.finished && !co;
   stc.classList.toggle('hidden', !showSt);
   if (showSt) { const inf = rowInfo(p.row), n = inf.cells.length, cur = clamp(p.stitch, 0, n - 1), u = inf.cells[inf.order[cur]], dd = SYM.D[u.disp] || {};
-    stc.innerHTML = '今の目 <b>' + esc((dd.n || dd.short || '').replace(/（空白のマス）/, '')) + '</b><small>' + (cur + 1) + '/' + n + '</small>'; }
+    const md = nextMarkDist(inf, cur), last = cur >= n - 1;
+    stc.innerHTML = '<span class="st-l">今の目</span> <b>' + esc((dd.n || dd.short || '').replace(/（空白のマス）/, '')) + '</b><small>' + (cur + 1) + '/' + n + '</small>' +
+      (last ? '<em>段の最後 ・ タップで＋1段</em>' : md ? '<em>マーカーまで あと' + md + '目</em>' : '');
+    stc.setAttribute('aria-label', '今の目 ' + (dd.n || '') + '、' + (cur + 1) + '目め。タップで次の目へ、長押しで戻る'); }
   const mc = $('#k-memochip'); mc.classList.toggle('hidden', !memo); mc.querySelector('span').textContent = memo || '';
   $('#k-ctrs').innerHTML = (p.ctrs || []).map((c, i) => '<span class="ctr"><button data-ce="' + i + '" style="width:auto;background:none;font-size:15px;font-weight:700;padding:0 4px">' + esc(c.name) + ' <b>' + c.cur + (c.total ? '/' + c.total : '') + '</b>' + (c.total ? '回目' : '') + '</button><button data-cp="' + i + '" aria-label="' + esc(c.name) + 'を1増やす">＋</button></span>').join('');
   $('#b-next').setAttribute('aria-label', p.finished ? '完成しました' : p.row >= R ? '最後の段を編み終える' : (p.row + 1) + '段目へ進む');
@@ -1158,12 +1192,13 @@ function go(d) {
   const p = S.p, R = total(p), prev = { row: p.row, stitch: p.stitch, finished: p.finished };
   if (d > 0 && p.row >= R) {
     if (p.finished) { toast('この編み図は完成しています'); return; }
-    prev.lg = logAdd(p, 1); S.hist.push(prev); p.finished = true; save(); vib(); renderKnit(); toast('最後の段まで編みました。おつかれさまでした！', { undo: true }); return;
+    prev.lg = logAdd(p, 1); S.hist.push(prev); p.finished = true; save(); vib(); beep('done'); renderKnit(); toast('最後の段まで編みました。おつかれさまでした！', { undo: true }); return;
   }
   if (d < 0 && p.finished) { if ((p.log || {})[dayKey()]) logAdd(p, -1); S.hist.push(prev); p.finished = false; save(); renderKnit(); return; }
   if (d < 0 && p.row <= 1) return;
   if (d > 0) prev.lg = logAdd(p, 1); else if ((p.log || {})[dayKey()]) logAdd(p, -1);
   S.hist.push(prev); p.row += d; p.stitch = 0; p.lastKnit = Date.now(); vib(); save();
+  { const a2 = seqOf(p) ? seqAt(p, p.row) : null; beep(d < 0 ? 'back' : a2 && a2.off === 0 && a2.of > 1 ? 'rep' : 'step'); }
   renderKnit({ flip: isWS(prev.row) !== isWS(p.row) }); centerRow(true);
   const at = seqOf(p) ? seqAt(p, p.row) : null;
   toast(p.row + '段目へ' + (d > 0 ? '進みました' : '戻りました') + (at && d > 0 && at.off === 0 && at.of > 1 ? '・繰り返し' + at.iter + '回目のはじまり' : ''), { undo: true });
@@ -1175,11 +1210,29 @@ function undo() {
   Object.assign(S.p, h); save(); renderKnit({ flip: f }); centerRow(true); toast(S.p.row + '段目に戻しました');
 }
 const vib = () => { try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} };
+/* 押したときの音（iPhone はブラウザから振動させられないため） */
+let actx = null;
+const soundOn = () => prefGet('amizu-sound') !== '0';
+function beep(kind = 'step') {
+  if (!soundOn()) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    actx = actx || new AC(); if (actx.state === 'suspended') actx.resume();
+    const t0 = actx.currentTime + 0.01;
+    const tone = (f, at, dur, vol = 0.18) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur); o.connect(g).connect(actx.destination); o.start(t0 + at); o.stop(t0 + at + dur + 0.02); };
+    if (kind === 'step') tone(1050, 0, 0.07);
+    else if (kind === 'st') tone(1500, 0, 0.035, 0.09);
+    else if (kind === 'mk') { tone(880, 0, 0.07); tone(1320, 0.08, 0.09); }
+    else if (kind === 'rep') { tone(784, 0, 0.09); tone(1175, 0.1, 0.12); }
+    else if (kind === 'done') { tone(784, 0, 0.5, 0.12); tone(988, 0.04, 0.5, 0.1); tone(1175, 0.08, 0.55, 0.1); }
+    else if (kind === 'back') tone(620, 0, 0.07, 0.14);
+  } catch (e) {}
+}
 $('#b-next').onclick = () => go(1);
 $('#b-prev').onclick = () => go(-1);
 $('#k-ctrs').onclick = e => {
   const p = S.p, a = e.target.closest('[data-cp]'), b = e.target.closest('[data-ce]');
-  if (a) { const c = p.ctrs[+a.dataset.cp]; c.cur = c.total ? (c.cur % c.total) + 1 : c.cur + 1; if (c.total && c.cur === c.total) toast(c.name + 'の最後の' + c.total + '回目です'); save(); renderKnit(); }
+  if (a) { const c = p.ctrs[+a.dataset.cp]; c.cur = c.total ? (c.cur % c.total) + 1 : c.cur + 1; beep(c.total && c.cur === c.total ? 'rep' : 'step'); if (c.total && c.cur === c.total) toast(c.name + 'の最後の' + c.total + '回目です'); save(); renderKnit(); }
   if (b) counterSheet(+b.dataset.ce);
 };
 
@@ -1347,19 +1400,39 @@ async function wake(on) {
   } catch (e) { wl = null; return false; }
 }
 /* キーボード */
+/* キーボード・ページめくりペダル
+   ＋1段：Space・↓・PageDown・Enter（長押しで−1段）／−1段：↑・PageUp
+   ←→：はじめは目を進める・戻す（メニューで「段を進める・戻す」に変えられる） */
+const keysRow = () => prefGet('amizu-keys') === 'row';
+const FWD = new Set([' ', 'ArrowDown', 'PageDown', 'Enter']);
+let keyHold = null;
+const knitKeyOK = e => S.view === 'knit' && $('#sheet').classList.contains('hidden') && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey && !e.altKey;
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#sheet').classList.contains('hidden')) { closeSheet(); return; }
-  if (S.view !== 'knit' || !$('#sheet').classList.contains('hidden') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
-  const locked = document.body.classList.contains('locked'), p = S.p;
-  if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
-  if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); go(1); return; }
+  if (!knitKeyOK(e)) return;
+  const locked = document.body.classList.contains('locked'), p = S.p, lr = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !RND(p);
+  if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName === 'BUTTON' && e.target !== document.body) return;
+  const fwd = FWD.has(e.key) || (lr && e.key === 'ArrowRight');
+  if (fwd) {
+    e.preventDefault(); if (e.repeat || keyHold) return;
+    // 押した時刻を覚え、0.7秒押し続けたら「戻す」、すぐ離したら「進める」
+    const kind = lr ? (keysRow() ? 'row' : 'st') : 'row';
+    keyHold = { key: e.key, kind, fired: false, t: setTimeout(() => { if (!keyHold) return; keyHold.fired = true; if (kind === 'st') stepStitch(-1); else go(-1); }, 700) };
+    return;
+  }
+  if (e.repeat) { if (lr || e.key === 'ArrowUp' || e.key === 'PageUp') e.preventDefault(); return; }
+  if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); go(-1); return; }
+  if (lr && e.key === 'ArrowLeft') { e.preventDefault(); if (keysRow()) go(-1); else stepStitch(-1); return; }
   if (locked) return;
-  if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
-  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !RND(p)) {
-    e.preventDefault(); const info = rowInfo(p.row), n = info.cells.length, di = info.order[clamp(p.stitch, 0, n - 1)], nd = clamp(di + (e.key === 'ArrowLeft' ? -1 : 1), 0, n - 1);
-    p.stitch = info.workOf[nd]; save(); renderKnit();
-  } else if (e.key === 'z' || e.key === 'Z') undo();
+  if (e.key === 'z' || e.key === 'Z') undo();
 });
+document.addEventListener('keyup', e => {
+  if (!keyHold || e.key !== keyHold.key) return;
+  const h = keyHold; keyHold = null; clearTimeout(h.t);
+  if (h.fired || !knitKeyOK(e)) return;
+  e.preventDefault(); if (h.kind === 'st') stepStitch(1); else go(1);
+});
+addEventListener('blur', () => { if (keyHold) { clearTimeout(keyHold.t); keyHold = null; } });
 
 /* メニュー */
 function sw(on) { return '<span class="sw" aria-hidden="true"></span>'; }
@@ -1375,6 +1448,8 @@ $('#b-menu').onclick = () => {
     ['backup', 'この作品をバックアップ', '編み図と進み具合を1つのファイルに書き出します'],
     ['seq', '段の繰り返しを設定', seqOf(p) ? '全部で' + total(p) + '段' : '図の一部を何回も編むとき'],
     ['wake', '編んでいる間は画面を消さない', '', p.wake],
+    ['sound', '押したときの音', '＋1段や繰り返しの区切りで音を出します（iPhoneのマナーモード中は鳴らないことがあります）', soundOn()],
+    ...(p.kind !== 'round' ? [['keys', 'ペダル・キーボードの左右キー', keysRow() ? '今は「段を進める・戻す」' : '今は「目を進める・戻す」']] : []),
     ...(flat ? [['swapc', '裏段は図の記号も置き換える', '黄色い帯の段の記号を、編む目に描き直します', p.chartSwap !== false], ['mirror', '裏段を左右反転して表示', '編む順に、右から読めるようにします', p.mirror], ['swap', '表段と裏段を入れ替える', '今の' + p.row + '段目は' + (isWS(p.row) ? '裏段' : '表段') + 'です']] : []),
     ...(p.kind !== 'round' ? [['from', '段を' + (p.rowFrom === 'bottom' ? '上' : '下') + 'から数える', '今は' + (p.rowFrom === 'bottom' ? '下' : '上') + 'から数えています'], ['sym', '記号を直す', 'まとまりの名前や置き換え先を変えます']] : []),
     ['setup', '設定をやり直す', '範囲・マス目・編み方'],
@@ -1383,6 +1458,8 @@ $('#b-menu').onclick = () => {
   const sh = openSheet('<h3>メニュー</h3>' + items.map(([k, t, s, on]) => '<button class="mi" data-m="' + k + '"' + (on !== undefined ? ' role="switch" aria-checked="' + !!on + '"' : '') + '><span class="t">' + esc(t) + (s ? '<small>' + esc(s) + '</small>' : '') + '</span>' + (on !== undefined ? sw() : '') + '</button>').join(''));
   sh.onclick = async e => {
     const m = e.target.closest('[data-m]'); if (!m) return; const k = m.dataset.m;
+    if (k === 'sound') { prefSet('amizu-sound', soundOn() ? '0' : '1'); m.setAttribute('aria-checked', soundOn()); if (soundOn()) beep('step'); return; }
+    if (k === 'keys') { prefSet('amizu-keys', keysRow() ? 'st' : 'row'); m.querySelector('small').textContent = keysRow() ? '今は「段を進める・戻す」' : '今は「目を進める・戻す」'; toast(keysRow() ? '左右キー（→←）で段を進める・戻すにしました' : '左右キー（→←）で目を進める・戻すにしました'); return; }
     if (k === 'wake') {
       const on = !p.wake, ok = await wake(on);
       if (on && !ok) { toast('この表示環境では画面のスリープを止められません。端末の設定で自動ロックまでの時間を長くしてください。', { ms: 6000 }); p.wake = false; }
@@ -1455,7 +1532,7 @@ function gotoSheet() {
 /* 戻るボタン */
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-back]')) return;
-  if (S.view === 'knit') { save(true); renderHome(); }
+  if (S.view === 'knit') { save(true); markMode(false, true); $('#toast').classList.add('hidden'); renderHome(); }
   else if (S.view === 'setup') { save(true); if (S.p && S.p.ready) { cleanSeq(S.p); S.p.row = clamp(S.p.row, 1, total(S.p)); makeThumb(S.p); save(true); openKnit(); } else renderHome(); }
   else if (S.view === 'correct') { if (C.isNew) renderHome(); else show('setup'); }
   else renderHome();
@@ -1515,7 +1592,8 @@ function logSheet() {
 
 /* ================= バックアップ ================= */
 const blobToURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
-async function exportBackup(ids) {
+const renderHomeIf = () => { if (S.view === 'home') renderHome(); };
+async function exportBackup(ids, all) {
   busy('バックアップを作っています…');
   try {
     const out = { app: 'amizu-navi', v: 1, at: new Date().toISOString(), projects: [] };
@@ -1524,16 +1602,18 @@ async function exportBackup(ids) {
       for (const k of ['base', 'orig']) { const b = await Store.getBlob(id + ':' + k); if (b) blobs[k] = await blobToURL(b); }
       out.projects.push({ project: p, blobs });
     }
+    if (all) { prefSet('amizu-lastbk', String(Date.now())); prefSet('amizu-bksnooze', ''); }
     const one = out.projects.length === 1, nm = (one ? out.projects[0].project.name : '編み図ナビ_すべて').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
     const fname = nm + '_' + dayKey() + '.json', file = new File([JSON.stringify(out)], fname, { type: 'application/json' });
     done();
     if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer:coarse)').matches) {
-      try { await navigator.share({ files: [file], title: fname }); toast('バックアップを書き出しました'); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      try { await navigator.share({ files: [file], title: fname }); toast('バックアップを書き出しました'); renderHomeIf(); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
     const url = URL.createObjectURL(file), a = document.createElement('a'); a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
+    renderHomeIf();
     const json = await file.text(), mb = (json.length / 1048576).toFixed(1);
-    const sh = openSheet('<h3>バックアップを書き出しました</h3><p class="note">「' + esc(fname) + '」（約' + mb + 'MB）をダウンロードしました。ファイルが見つからないときは、データをコピーして、読み込む側の「貼り付けて読み込む」に貼り付けてください。</p><div class="rowbtns"><button class="btn" data-c>データをコピー</button><button class="btn pri" data-x>閉じる</button></div>');
+    const sh = openSheet('<h3>バックアップを書き出しました</h3><p class="note">「' + esc(fname) + '」（約' + mb + 'MB）をダウンロードしました。iPhoneでは、共有の画面で「"ファイル"に保存」を選ぶと、iCloud Drive などに残せます。ファイルが見つからないときは、データをコピーして、読み込む側の「貼り付けて読み込む」に貼り付けてください。</p><div class="rowbtns"><button class="btn" data-c>データをコピー</button><button class="btn pri" data-x>閉じる</button></div>');
     sh.querySelector('[data-x]').onclick = closeSheet;
     sh.querySelector('[data-c]').onclick = async () => {
       try { await navigator.clipboard.writeText(json); toast('コピーしました。読み込む側で貼り付けてください', { ms: 4500 }); }
@@ -1556,7 +1636,9 @@ async function importBackup(file, text) {
     done(); await renderHome(); toast(n ? n + '作品を読み込みました' : '読み込める作品がありませんでした', { ms: 4000 });
   } catch (e) { done(); toast('このファイルは編み図ナビのバックアップではないようです', { ms: 4500 }); }
 }
-$('#b-bkall').onclick = async () => { const l = (await Store.list()) || []; if (!l.length) { toast('まだ作品がありません'); return; } exportBackup(l.map(p => p.id)); };
+$('#bk-now').onclick = () => $('#b-bkall').click();
+$('#bk-later').onclick = () => { prefSet('amizu-bksnooze', String(Date.now() + 3 * 864e5)); $('#bk-nudge').classList.add('hidden'); };
+$('#b-bkall').onclick = async () => { const l = (await Store.list()) || []; if (!l.length) { toast('まだ作品がありません'); return; } exportBackup(l.map(p => p.id), true); };
 $('#b-bkin').onclick = () => {
   const sh = openSheet('<h3>バックアップを読み込む</h3><p class="note">編み図ナビで書き出したバックアップから、作品を追加します。今ある作品は消えません。</p><button class="mi" data-f><span class="t">ファイルを選ぶ<small>「…_日付.json」のファイル</small></span></button><button class="mi" data-p><span class="t">貼り付けて読み込む<small>「データをコピー」でコピーしたものを貼り付けます</small></span></button>');
   sh.querySelector('[data-f]').onclick = () => { closeSheet(); $('#f-bk').click(); };
@@ -1612,7 +1694,7 @@ function markTap(sx, sy) {
     const g = blkGrid(p, b), cw = (g.x1 - g.x0) / g.cols;
     if (iy < g.y0 - cw || iy > g.y1 || ix < g.x0 || ix > g.x1) continue;
     const k = Math.round((ix - g.x0) / cw); if (k <= 0 || k >= g.cols) { toast('図の端にはマーカーを置けません'); return; }
-    const mk = marksOf(p, b), had = mk.has(k); if (had) mk.delete(k); else mk.add(k); setMarks(p, b, mk); vib();
+    const mk = marksOf(p, b), had = mk.has(k); if (had) mk.delete(k); else mk.add(k); setMarks(p, b, mk); vib(); beep('mk');
     toast((had ? 'マーカーを外しました' : 'マーカーを置きました') + '（右から' + (g.cols - k) + '目・左から' + k + '目の境目）'); renderKnit(); markBarText(); return;
   }
 }
@@ -1650,6 +1732,8 @@ function autoMarks(p, b) {
     plain.push(!sp && set.size === 1 && PLAIN.has([...set][0]));
   }
   for (let k = 1; k < g.cols; k++) if (plain[k - 1] !== plain[k]) out.add(k);
+  // 単純な目1列だけを挟んで2つ並ぶときは、右側（表段で先に来る方）だけ残す
+  for (let k = 1; k < g.cols - 1; k++) if (out.has(k) && out.has(k + 1) && plain[k]) out.delete(k);
   return { set: out, how: 'sym' };
 }
 function markAuto() {

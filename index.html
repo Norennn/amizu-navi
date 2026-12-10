@@ -208,6 +208,12 @@ body.marking .fchips{display:none!important}
 .mk-opt{display:flex;align-items:center;gap:8px;margin:12px 0;font-size:15px;flex-wrap:wrap}
 .mk-opt .field{width:auto;margin:0}.mk-num{width:80px!important}.mk-list{width:140px!important}
 .mk-t b{color:light-dark(#0f7d61,#4fd6b0)}
+.bknudge{background:var(--tape);color:var(--tape-ink);border-radius:16px;padding:14px 16px;margin:0 0 16px}.bknudge.hidden{display:none}
+.bknudge b{font-size:16px}.bknudge p{margin:4px 0 2px;font-weight:700}.bknudge small{font-size:13px;opacity:.85}.bknudge .rowbtns{margin-top:10px}
+#v-knit.focus .stchip{flex-wrap:wrap;cursor:pointer;text-align:left;max-width:100%}
+.stchip em{font-style:normal;font-size:13px;color:#0f7d61;font-weight:700;flex-basis:100%;white-space:normal}
+:root[data-theme=dark] .stchip em{color:#4fd6b0}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .stchip em{color:#4fd6b0}}
+.legend .mkd{color:#0f7d61;font-weight:700}
 .stchip{display:none}
 #v-knit.focus .stchip{display:flex;align-items:baseline;gap:6px;white-space:nowrap;background:var(--paper);color:var(--ink);border:2px solid #ff6f5e;border-radius:14px;padding:6px 12px;font-size:14px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.18)}
 #v-knit.focus .stchip.hidden{display:none}
@@ -240,6 +246,26 @@ body.locked #b-lock{background:var(--tape);color:var(--tape-ink)}
   .go{margin-top:auto}
 }
 
+/* 横向きのスマホ（背の低い画面）：図を左、操作盤を右に並べる */
+@media (orientation:landscape) and (max-height:540px){
+  .top{min-height:44px;padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:4px}
+  .top h1,.top h2{font-size:17px}
+  .kbody{flex-direction:row}
+  .panel{width:min(380px,46vw);max-height:none;border-radius:0;margin:0;overflow-y:auto;justify-content:flex-start;padding-top:10px;gap:8px}
+  .go{margin-top:auto;position:sticky;bottom:calc(-12px - env(safe-area-inset-bottom));background:var(--ai);padding:8px 0 calc(4px + env(safe-area-inset-bottom));z-index:1}.go button{min-height:54px;font-size:19px}
+  #v-knit.focus .go{position:static;padding:0;background:none}
+  .zoom{right:max(8px,env(safe-area-inset-right));top:8px;gap:4px}.zoom button{width:38px;height:38px;font-size:17px}
+  #v-knit.focus .kbody{flex-direction:row}
+  #v-knit.focus .panel{width:min(230px,34vw);flex-direction:column;align-items:stretch;border-radius:0;padding:10px max(10px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) 10px}
+  #v-knit.focus .rowline{justify-content:space-between}
+  #v-knit.focus .go{flex:1;display:flex;flex-direction:column-reverse;gap:8px}
+  #v-knit.focus .go button{min-height:0;flex:1}
+  #v-knit.focus .go button:last-child{flex:2.2}
+  #v-knit.focus .fchips{left:max(10px,env(safe-area-inset-left));bottom:12px}
+  .mkbar{top:6px;right:54px;padding:8px 10px}.mk-t{margin-bottom:6px}.mk-t span{display:none}
+  .mk-btns .btn{min-height:34px;padding:6px 10px}
+}
+
 /* シート・トースト */
 #sheet-bg{position:fixed;inset:0;background:rgba(10,12,24,.45);z-index:40}
 #sheet{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:620px;max-height:86dvh;overflow:auto;background:var(--paper);border-radius:22px 22px 0 0;z-index:41;padding:10px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
@@ -267,6 +293,8 @@ body.marking #toast{top:auto;bottom:calc(110px + env(safe-area-inset-bottom))}
 #busy div{background:var(--ai);padding:18px 24px;border-radius:16px;display:flex;gap:12px;align-items:center}
 #busy div::before{content:"";width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.3);border-top-color:var(--tape);animation:spin 1s linear infinite}
 @media(min-width:900px){#toast{top:auto;bottom:28px;left:calc((100vw - min(460px,42vw)) / 2)}}
+@media(min-width:900px){body:has(#v-knit.focus:not(.hidden)) #toast{left:50%;bottom:calc(110px + env(safe-area-inset-bottom))}}
+@media (orientation:landscape) and (max-height:540px){#toast{top:auto;bottom:calc(10px + env(safe-area-inset-bottom));left:calc((100vw - min(380px,46vw)) / 2);max-width:calc(54vw - 24px)}body:has(#v-knit.focus:not(.hidden)) #toast{left:calc((100vw - min(230px,34vw)) / 2);max-width:calc(66vw - 24px)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -286,6 +314,7 @@ body.marking #toast{top:auto;bottom:calc(110px + env(safe-area-inset-bottom))}
   </div>
   <div class="wrap">
     <p class="note" id="savenote">データはこの端末のブラウザにだけ保存されます。ほかの端末とは同期しません。</p>
+    <div class="bknudge hidden" id="bk-nudge" role="status"><div><b>バックアップしましょう</b><p></p><small>データはこの端末の中だけにあります。機種変更やアプリの削除で消えないよう、ファイルに残しておくと安心です。</small></div><div class="rowbtns"><button class="btn" id="bk-later">あとで</button><button class="btn pri" id="bk-now">今すぐバックアップ</button></div></div>
     <div id="plist" class="cards"></div>
     <div id="empty" class="empty hidden">
       <figure><svg viewBox="0 0 120 80" aria-hidden="true"><rect x="22" y="6" width="56" height="70" rx="4" fill="#fff" stroke="#22357a" stroke-width="2.5"/><g stroke="#b9c0d8" stroke-width="1.2"><path d="M30 22H70M30 30H70M30 38H70M30 46H70M30 54H70M30 62H70M38 22V62M46 22V62M54 22V62M62 22V62"/></g><rect x="66" y="40" width="40" height="30" rx="5" fill="#22357a"/><circle cx="86" cy="55" r="8" fill="#ffe14d"/></svg><figcaption><b>1</b>編み図のPDFか写真を選びます</figcaption></figure>
@@ -340,7 +369,7 @@ body.marking #toast{top:auto;bottom:calc(110px + env(safe-area-inset-bottom))}
   </header>
   <div class="kbody">
     <div class="chart lockable" id="chart"><canvas id="k-cv"></canvas><canvas id="k-ov"></canvas>
-      <div class="mkbar hidden" id="mk-bar" role="toolbar" aria-label="マーカーを置く"><div class="mk-t"><b>マーカーを置く</b><span>目と目の境目をタップして、置く・外す</span><small id="mk-n"></small></div><div class="mk-btns"><button class="btn" id="mk-auto">模様の区切りに自動で</button><button class="btn" id="mk-num">数で指定</button><button class="btn" id="mk-clear">すべて外す</button><button class="btn pri" id="mk-done">完了</button></div></div><div class="fchips"><button class="memochip hidden" id="k-memochip" aria-label="この段のメモを開く"><b>メモ</b><span></span></button><div class="stchip hidden" id="k-stchip" aria-live="polite"></div><div class="repchip hidden" id="k-repchip" aria-live="polite"></div></div><div class="zoom"><button id="z-in" aria-label="拡大">＋</button><button id="z-out" aria-label="縮小">−</button><button id="z-fit" aria-label="今の段に合わせる" style="font-size:14px">段</button><button id="z-focus" aria-label="図を大きく表示する" aria-pressed="false" style="font-size:22px">⤢</button></div>
+      <div class="mkbar hidden" id="mk-bar" role="toolbar" aria-label="マーカーを置く"><div class="mk-t"><b>マーカーを置く</b><span>目と目の境目をタップして、置く・外す</span><small id="mk-n"></small></div><div class="mk-btns"><button class="btn" id="mk-auto">模様の区切りに自動で</button><button class="btn" id="mk-num">数で指定</button><button class="btn" id="mk-clear">すべて外す</button><button class="btn pri" id="mk-done">完了</button></div></div><div class="fchips"><button class="memochip hidden" id="k-memochip" aria-label="この段のメモを開く"><b>メモ</b><span></span></button><button class="stchip hidden" id="k-stchip" aria-live="polite"></button><div class="repchip hidden" id="k-repchip" aria-live="polite"></div></div><div class="zoom"><button id="z-in" aria-label="拡大">＋</button><button id="z-out" aria-label="縮小">−</button><button id="z-fit" aria-label="今の段に合わせる" style="font-size:14px">段</button><button id="z-focus" aria-label="図を大きく表示する" aria-pressed="false" style="font-size:22px">⤢</button></div>
     </div>
     <div class="panel">
       <div class="rowline">
