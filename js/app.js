@@ -105,13 +105,13 @@ function bugInfo() {
 }
 // 進み具合の控え：保存（IndexedDB）は少し遅れて書くので、その間にアプリを閉じても段が戻らないよう、すぐ書ける場所にも残す
 const PENDK = 'amizu-pend';
-function pendWrite(p) { try { localStorage.setItem(PENDK, JSON.stringify({ id: p.id, updated: p.updated, row: p.row, stitch: p.stitch, finished: p.finished, lastKnit: p.lastKnit, log: p.log, ctrs: p.ctrs })); } catch (e) {} }
+function pendWrite(p) { try { localStorage.setItem(PENDK, JSON.stringify({ id: p.id, updated: p.updated, row: p.row, stitch: p.stitch, finished: p.finished, lastKnit: p.lastKnit, log: p.log, ctrs: p.ctrs, time: p.time })); } catch (e) {} }
 async function pendApply() {
   let q = null; try { q = JSON.parse(localStorage.getItem(PENDK) || 'null'); } catch (e) {}
   if (!q || !q.id) return;
   try {
     const p = await Store.get(q.id);
-    if (p && (p.updated || 0) < q.updated) { for (const k of ['row', 'stitch', 'finished', 'lastKnit', 'log', 'ctrs']) if (q[k] !== undefined) p[k] = q[k]; p.updated = q.updated; await Store.put(p); }
+    if (p && (p.updated || 0) < q.updated) { for (const k of ['row', 'stitch', 'finished', 'lastKnit', 'log', 'ctrs', 'time']) if (q[k] !== undefined) p[k] = q[k]; p.updated = q.updated; await Store.put(p); }
     localStorage.removeItem(PENDK);
   } catch (e) {}
 }
@@ -1460,6 +1460,19 @@ function runs(info) {
   while (out.length && out[0].mk) out.shift(); while (out.length && out[out.length - 1].mk) out.pop();
   return out;
 }
+/* 目数：この段で使う目数（編む前）とできる目数（編んだあと） */
+function stOfCell(u) {
+  const d = SYM.D[u.disp];
+  if (!d || u.disp === 'same') return { a: u.len, b: u.len, unk: true };
+  if (d.skip) return { a: 0, b: 0 };
+  const st = d.st; return st ? { a: st[0], b: st[1] } : { a: u.len, b: u.len };
+}
+function stCount(info, from) {
+  let a = 0, b = 0, unk = false, rest = 0;
+  info.order.forEach((di, w) => { const c = stOfCell(info.cells[di]); a += c.a; b += c.b; if (c.unk) unk = true; if (from !== undefined && w >= from) rest += c.a; });
+  return { before: a, after: b, unk, rest };
+}
+const stShow = p => !!p && p.kind !== 'crochet' && !RND(p) && !croOk(p) && blkGrid(p, cOf(p.row).b).cols > 1;
 function runsHTML(info, stitch) {
   let h = '', sep = false;
   for (const u of runs(info)) {
@@ -1600,7 +1613,7 @@ function stepStitch(d) {
   c.addEventListener('contextmenu', e => e.preventDefault());
 }
 function openKnit() {
-  const p = S.p; if (p.ready) p.row = clamp(Math.floor(+p.row) || 1, 1, total(p)); show('knit'); $('#k-title').textContent = p.name; S.hist = []; markMode(false, true);
+  const p = S.p; if (p.ready) p.row = clamp(Math.floor(+p.row) || 1, 1, total(p)); S.spoke = speakKey(p); actNow(); S.tickAt = Date.now(); show('knit'); $('#k-title').textContent = p.name; S.hist = []; markMode(false, true); inkMode(false, true);
   setFocus(prefGet('amizu-focus') === '1', true);
   // 裏段の記号の帯を図と同じ向きにそろえる（前の作品は1回だけ切り替える）
   if (p.mirrorV !== 2) { const was = p.mirror; p.mirror = false; p.mirrorV = 2; save(); if (was && p.flat && p.kind !== 'round') { const t = () => $('#toast').classList.contains('hidden') ? toast('裏段の記号の帯を、図と同じ向きにしました（メニューで戻せます）', { ms: 5000 }) : setTimeout(t, 800); setTimeout(t, 1500); } }
@@ -1623,16 +1636,21 @@ function renderKnit(o = {}) {
   const p = S.p; if (!p || S.view !== 'knit') return;
   const R = total(p), round = p.kind === 'round', ws = isWS(p.row);
   $('#k-row').textContent = p.row; $('#k-rows').textContent = R + (p.finished ? '（完成）' : '');
+  $('#k-say').classList.toggle('hidden', !speakOn());
+  if (speakOn() && S.spoke !== speakKey(p)) setTimeout(() => { if (S.p === p && S.spoke !== speakKey(p)) speakRow(); }, 0);
   const co = isCastOn(p, p.row), side = $('#k-side'); side.textContent = co ? '作り目' : round ? '輪編み' : !p.flat ? '表段（輪編み）' : ws ? '裏段' : '表段'; side.classList.toggle('ws', ws && !co);
   $('#k-dir').innerHTML = round ? '<b>' + (p.round.dir === 'ccw' ? '反時計回り ↺' : '時計回り ↻') + '</b>中心から数えて' + p.row + '段目' :
     ws ? (p.mirror ? '<b>図を左右反転</b>記号は編む目に置き換え済み' : '<b>図の向きのまま</b>記号は編む目に置き換え済み') : '<b>図のとおり</b>右から編みます';
   const box = $('#k-stripbox');
   if (round) {
     box.innerHTML = '<div class="roundinfo">円形の編み図では、記号の置き換えはしません。図の黄色いリングが今の段です。</div>';
-    $('#k-runs').innerHTML = ''; $('#k-warn').innerHTML = '';
+    $('#k-runs').innerHTML = ''; $('#k-warn').innerHTML = ''; $('#k-stc').classList.add('hidden');
   } else {
     const info = renderStrip(box, p.row, { flip: o.flip });
     $('#k-runs').innerHTML = co ? '<span class="now">作り目（' + p.castOn + '目）</span>' : croOk(p) ? croRunsHTML(p, p.row) : runsHTML(info, p.stitch);
+    { const el = $('#k-stc'), on = !co && stShow(p); el.classList.toggle('hidden', !on);
+      if (on) { const c = stCount(info), ab = c.unk ? '約' : '', d = c.after - c.before;
+        el.textContent = 'この段：' + (d ? ab + c.before + '目 → ' + ab + c.after + '目（' + (d > 0 ? '＋' : '−') + Math.abs(d) + '）' : ab + c.after + '目'); } }
     $('#k-warn').innerHTML = co ? '<div>作り目の段です。編み方の説明どおりに' + p.castOn + '目作ります。</div>' : rowNotes(info).map(t => '<div>' + esc(t) + '</div>').join('');
   }
   const q = seqOf(p), at = q ? seqAt(p, p.row) : null, rp = $('#k-rep'); rp.classList.toggle('hidden', !q);
@@ -1645,7 +1663,8 @@ function renderKnit(o = {}) {
   stc.classList.toggle('hidden', !showSt);
   if (showSt) { const inf = rowInfo(p.row), n = inf.cells.length, cur = clamp(p.stitch, 0, n - 1), u = inf.cells[inf.order[cur]], dd = SYM.D[u.disp] || {};
     const md = nextMarkDist(inf, cur), last = cur >= n - 1;
-    stc.innerHTML = '<span class="st-l">今の目</span> <b>' + esc((dd.n || dd.short || '').replace(/（空白のマス）/, '')) + '</b><small>' + (cur + 1) + '/' + n + '</small>' +
+    const rest = stShow(p) ? stCount(inf, cur).rest : 0;
+    stc.innerHTML = '<span class="st-l">今の目</span> <b>' + esc((dd.n || dd.short || '').replace(/（空白のマス）/, '')) + '</b><small>' + (cur + 1) + '/' + n + (rest ? ' ・ 残り' + rest + '目' : '') + '</small>' +
       (last ? '<em>段の最後 ・ タップで＋1段</em>' : md ? '<em>マーカーまで あと' + md + '目</em>' : '');
     stc.setAttribute('aria-label', '今の目 ' + (dd.n || '') + '、' + (cur + 1) + '目め。タップで次の目へ、長押しで戻る'); }
   const mc = $('#k-memochip'); mc.classList.toggle('hidden', !memo); mc.querySelector('span').textContent = memo || '';
@@ -1655,6 +1674,20 @@ function renderKnit(o = {}) {
   drawChart();
 }
 /* 編んだ記録：日ごとに進めた段数 */
+/* 作業時間：編む画面が見えていて、最後の操作から10分以内のあいだだけ数える */
+const IDLE = 10 * 60 * 1000;
+const fmtDur = sec => { const m = Math.round(sec / 60); return m < 1 ? '1分未満' : m < 60 ? m + '分' : Math.floor(m / 60) + '時間' + (m % 60 ? m % 60 + '分' : ''); };
+function actNow() { S.lastAct = Date.now(); }
+function timeTick() {
+  const now = Date.now(), p = S.p, prev = S.tickAt || now; S.tickAt = now;
+  if (!p || S.view !== 'knit' || document.hidden || !p.ready || p.finished || now - (S.lastAct || 0) > IDLE) return;
+  const add = Math.min(30, Math.max(0, (now - prev) / 1000)); if (!add) return;
+  p.time = p.time || {}; const k = dayKey(now); p.time[k] = Math.round(((p.time[k] || 0) + add) * 10) / 10;
+  S.tickN = (S.tickN || 0) + 1; if (S.tickN % 4 === 0) save();
+}
+setInterval(timeTick, 15000);
+document.addEventListener('visibilitychange', () => { S.tickAt = Date.now(); });
+['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, () => { if (S.view === 'knit') actNow(); }, true));
 const dayKey = (t = Date.now()) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 function logAdd(p, n) { p.log = p.log || {}; const k = dayKey(); const v = Math.max(0, (p.log[k] || 0) + n); if (v) p.log[k] = v; else delete p.log[k]; return k; }
 function go(d) {
@@ -1682,6 +1715,31 @@ const vib = () => { try { navigator.vibrate && navigator.vibrate(12); } catch (e
 /* 押したときの音（iPhone はブラウザから振動させられないため） */
 let actx = null;
 const soundOn = () => prefGet('amizu-sound') !== '0';
+/* 段の読み上げ：画面に出している段の作り方を、そのまま声で読む */
+const canSpeak = () => 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+const speakOn = () => canSpeak() && prefGet('amizu-speak') === '1';
+const speakKey = p => p.id + ':' + p.row + ':' + (p.finished ? 1 : 0);
+function rowSpeech(p) {
+  if (p.finished) return '完成です。おつかれさまでした。';
+  const side = $('#k-side').textContent, q = seqOf(p), at = q ? seqAt(p, p.row) : null;
+  let t = p.row + '段目、' + side + '。' + (at && at.of > 1 ? '模様の' + at.iter + '回目。' : '');
+  if (p.kind !== 'round') {
+    const runs = ($('#k-runs').textContent || '').replace(/◆/g, '、マーカー、').replace(/・/g, '、').replace(/×/g, ' ').replace(/、\s*、/g, '、').trim();
+    if (runs) t += runs.replace(/^、|、$/g, '') + '。';
+    const stc = $('#k-stc'); if (!stc.classList.contains('hidden')) t += stc.textContent.replace('この段：', '').replace('→', 'から').replace('（', '、').replace('）', '') + '。';
+  }
+  return t;
+}
+function speakRow(force) {
+  const p = S.p; if (!p || S.view !== 'knit' || !canSpeak() || (!force && !speakOn())) return;
+  S.spoke = speakKey(p);
+  try {
+    const ss = window.speechSynthesis; ss.cancel();
+    const u = new SpeechSynthesisUtterance(rowSpeech(p)); u.lang = 'ja-JP'; u.rate = 1;
+    const v = (ss.getVoices() || []).find(x => /^ja/i.test(x.lang)); if (v) u.voice = v;
+    ss.speak(u);
+  } catch (e) {}
+}
 function beep(kind = 'step') {
   if (!soundOn()) return;
   try {
@@ -1698,6 +1756,7 @@ function beep(kind = 'step') {
   } catch (e) {}
 }
 $('#b-next').onclick = () => go(1);
+$('#k-say').onclick = () => speakRow(true);
 $('#b-prev').onclick = () => go(-1);
 $('#k-ctrs').onclick = e => {
   const p = S.p, a = e.target.closest('[data-cp]'), b = e.target.closest('[data-ce]');
@@ -1736,7 +1795,7 @@ function drawChart() {
   const p = S.p; if (!p || S.view !== 'knit' || !S.img) return;
   const d = dpr(), cv = $('#k-cv'), ov = $('#k-ov'), x = cv.getContext('2d'), o = ov.getContext('2d');
   x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
-  x.setTransform(d * V.s, 0, 0, d * V.s, d * V.tx, d * V.ty); x.imageSmoothingQuality = 'high'; x.drawImage(S.img, 0, 0);
+  x.setTransform(d * V.s, 0, 0, d * V.s, d * V.tx, d * V.ty); x.imageSmoothingQuality = 'high'; x.drawImage(S.img, 0, 0); drawInk(x);
   o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, ov.width, ov.height); o.setTransform(d * V.s, 0, 0, d * V.s, d * V.tx, d * V.ty);
   const lw = 1 / V.s, dark = isDark(), shade = dark ? 'rgba(0,0,0,.55)' : 'rgba(60,66,92,.34)', tape = dark ? 'rgba(255,214,0,.36)' : 'rgba(255,222,40,.45)';
   if (RND(p)) {
@@ -1799,11 +1858,13 @@ function drawChart() {
   const pt = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   el.addEventListener('pointerdown', e => {
     if (e.target.closest('.zoom, .fchips, .mkbar')) return; el.setPointerCapture(e.pointerId); P.set(e.pointerId, pt(e));
-    if (P.size === 1) { const [x, y] = pt(e); G = { t: 'pan', x, y, tx: V.tx, ty: V.ty, moved: false, at: Date.now() }; }
-    else if (P.size === 2) { const [a, b] = [...P.values()]; G = { t: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), s0: V.s, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, tx: V.tx, ty: V.ty, moved: true }; }
+    if (P.size === 1 && S.ink) { const [x, y] = pt(e); G = inkStart(x, y); }
+    else if (P.size === 1) { const [x, y] = pt(e); G = { t: 'pan', x, y, tx: V.tx, ty: V.ty, moved: false, at: Date.now() }; }
+    else if (P.size === 2) { if (G && G.t === 'ink') inkCancel(G); const [a, b] = [...P.values()]; G = { t: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), s0: V.s, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, tx: V.tx, ty: V.ty, moved: true }; }
   });
   el.addEventListener('pointermove', e => {
     if (!P.has(e.pointerId) || !G) return; P.set(e.pointerId, pt(e));
+    if (G.t === 'ink' && P.size === 1) { const [x, y] = pt(e); inkMove(G, x, y); return; }
     if (G.t === 'pan' && P.size === 1) { const [x, y] = pt(e); if (Math.hypot(x - G.x, y - G.y) > 6) G.moved = true; if (G.moved) { V.tx = G.tx + x - G.x; V.ty = G.ty + y - G.y; drawChart(); } }
     else if (G.t === 'pinch' && P.size >= 2) {
       const [a, b] = [...P.values()], dd = Math.hypot(a[0] - b[0], a[1] - b[1]), ns = clamp(G.s0 * dd / G.d0, 0.05, 20), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
@@ -1812,6 +1873,7 @@ function drawChart() {
   });
   const end = e => {
     if (!P.has(e.pointerId)) return; const pos = P.get(e.pointerId); P.delete(e.pointerId);
+    if (G && G.t === 'ink') { inkEnd(G); G = null; return; }
     if (G && G.t === 'pan' && !G.moved && Date.now() - G.at < 400 && e.type === 'pointerup') {
       const now = Date.now();
       if (now - lastTap < 320) { clearTimeout(tapT); lastTap = 0; fitView(); }
@@ -1878,9 +1940,11 @@ let keyHold = null;
 const knitKeyOK = e => S.view === 'knit' && $('#sheet').classList.contains('hidden') && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey && !e.altKey;
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#sheet').classList.contains('hidden')) { closeSheet(); return; }
+  if (e.key === 'Escape' && S.ink && S.view === 'knit') { inkMode(false); return; }
   if (!knitKeyOK(e)) return;
   const locked = document.body.classList.contains('locked'), p = S.p, lr = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !RND(p);
   if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName === 'BUTTON' && e.target !== document.body) return;
+  if ((e.key === 'r' || e.key === 'R') && speakOn()) { e.preventDefault(); speakRow(true); return; }
   const fwd = FWD.has(e.key) || (lr && e.key === 'ArrowRight');
   if (fwd) {
     e.preventDefault(); if (e.repeat || keyHold) return;
@@ -1908,6 +1972,9 @@ function sw(on) { return '<span class="sw" aria-hidden="true"></span>'; }
 $('#b-menu').onclick = () => {
   const p = S.p, flat = p.kind !== 'round' && p.flat;
   const items = [
+    ...(canSpeak() ? [['speak', '段を読み上げる', '段が変わるたびに、その段の編み方を声で読みます', speakOn()]] : []),
+    ['ink', '図に書き込む', (p.ink || []).length ? (p.ink || []).length + '本の書き込みがあります' : '蛍光ペンや赤ペンで、図に印を付けます'],
+    ...((p.ink || []).length ? [['inkshow', '書き込みを表示', '', !p.inkHide]] : []),
     ['memo', 'この段のメモ', memoOf(p, p.row) ? '「' + memoOf(p, p.row).slice(0, 24) + '」' : '例：ここで目数を確認する'],
     ['ctr', '繰り返しカウンターを追加', '例：模様A 3/8回目'],
     ['focus', '図を大きく表示', '下の文字を隠して、段数と±1段だけにします', !!S.focus],
@@ -1926,12 +1993,14 @@ $('#b-menu').onclick = () => {
     ['bug', '不具合の情報をコピー', '版・端末・直近のエラーだけです（編み図の中身は含みません）']
   ];
   // よく使うものから、3つのまとまりに分けて並べる
-  const GR = [['編みながら', ['memo', 'ctr', 'focus', 'goto', 'mark']], ['表示と操作', ['wake', 'sound', 'keys', 'swapc', 'mirror']], ['この作品', ['log', 'backup', 'seq', 'sym', 'setup', 'swap', 'from', 'name', 'bug']]];
+  const GR = [['編みながら', ['speak', 'memo', 'ink', 'ctr', 'focus', 'goto', 'mark']], ['表示と操作', ['inkshow', 'wake', 'sound', 'keys', 'swapc', 'mirror']], ['この作品', ['log', 'backup', 'seq', 'sym', 'setup', 'swap', 'from', 'name', 'bug']]];
   const used = new Set(GR.flatMap(g => g[1])); GR[2][1].push(...items.map(i => i[0]).filter(k => !used.has(k)));
   const byK = new Map(items.map(i => [i[0], i])), mrow = ([k, t, s, on]) => '<button class="mi" data-m="' + k + '"' + (on !== undefined ? ' role="switch" aria-checked="' + !!on + '"' : '') + '><span class="t">' + esc(t) + (s ? '<small>' + esc(s) + '</small>' : '') + '</span>' + (on !== undefined ? sw() : '') + '</button>';
   const sh = openSheet('<h2>メニュー</h2>' + GR.map(([h, ks]) => { const r = ks.filter(k => byK.has(k)).map(k => mrow(byK.get(k))).join(''); return r ? '<div class="mh">' + h + '</div>' + r : ''; }).join(''));
   sh.onclick = async e => {
     const m = e.target.closest('[data-m]'); if (!m) return; const k = m.dataset.m;
+    if (k === 'inkshow') { p.inkHide = !p.inkHide; save(); m.setAttribute('aria-checked', !p.inkHide); drawChart(); return; }
+    if (k === 'speak') { prefSet('amizu-speak', speakOn() ? '0' : '1'); m.setAttribute('aria-checked', speakOn()); $('#k-say').classList.toggle('hidden', !speakOn()); if (speakOn()) speakRow(true); else try { speechSynthesis.cancel(); } catch (x) {} return; }
     if (k === 'sound') { prefSet('amizu-sound', soundOn() ? '0' : '1'); m.setAttribute('aria-checked', soundOn()); if (soundOn()) beep('step'); return; }
     if (k === 'keys') { prefSet('amizu-keys', keysRow() ? 'st' : 'row'); m.querySelector('small').textContent = keysRow() ? '今は「段を進める・戻す」' : '今は「目を進める・戻す」'; toast(keysRow() ? '左右キー（→←）で段を進める・戻すにしました' : '左右キー（→←）で目を進める・戻すにしました'); return; }
     if (k === 'wake') {
@@ -1949,6 +2018,7 @@ $('#b-menu').onclick = () => {
     if (k === 'goto') gotoSheet();
     if (k === 'log') logSheet();
     if (k === 'mark') markMode(true);
+    if (k === 'ink') inkMode(true);
     if (k === 'backup') exportBackup([p.id]);
     if (k === 'bug') { const t = bugInfo(); try { await navigator.clipboard.writeText(t); toast('不具合の情報をコピーしました。メッセージに貼り付けて送ってください。'); } catch (x) { openSheet('<h2>不具合の情報</h2><p class="note">下の文字を長押ししてコピーしてください。編み図の中身は含まれません。</p><textarea class="field" rows="8" readonly id="bug-ta"></textarea>'); $('#bug-ta').value = t; } }
     if (k === 'swap') { p.firstRS = !p.firstRS; save(); renderKnit({ flip: true }); toast(p.row + '段目を' + (isWS(p.row) ? '裏段' : '表段') + 'にしました'); }
@@ -2007,7 +2077,7 @@ function gotoSheet() {
 /* 戻るボタン */
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-back]')) return;
-  if (S.view === 'knit') { save(true); markMode(false, true); $('#toast').classList.add('hidden'); renderHome(); }
+  if (S.view === 'knit') { save(true); markMode(false, true); inkMode(false, true); $('#toast').classList.add('hidden'); renderHome(); }
   else if (S.view === 'setup') { leaveCorner(); save(true); if (S.p && S.p.ready) { cleanSeq(S.p); S.p.row = clamp(S.p.row, 1, total(S.p)); makeThumb(S.p); save(true); openKnit(); } else renderHome(); }
   else if (S.view === 'correct') { if (C.isNew) renderHome(); else show('setup'); }
   else renderHome();
@@ -2045,7 +2115,7 @@ if (window.AMIZU_PWA) {
     addEventListener('appinstalled', () => ih.classList.add('hidden'));
   }
 }
-window.__app = { S, C, cellXY: col => { const p = S.p, at = cOf(p.row), g = blkGrid(p, at.b), cw = (g.x1 - g.x0) / g.cols, ch = (g.y1 - g.y0) / g.rows, y = g.y0 + (gRowB(p, at.b, at.c) + 0.5) * ch, x = g.x0 + (col + 0.5) * cw; return [V.tx + x * V.s, V.ty + y * V.s]; }, rowInfo, runs, isWS, seqAt: r => seqAt(S.p, r), total: () => total(S.p), detect: () => detectSeq(S.p).then(r => JSON.stringify(r)).catch(e => 'ERR ' + e.message + e.stack) };
+window.__app = { S, C, timeTick, rowInfo, cellXY: col => { const p = S.p, at = cOf(p.row), g = blkGrid(p, at.b), cw = (g.x1 - g.x0) / g.cols, ch = (g.y1 - g.y0) / g.rows, y = g.y0 + (gRowB(p, at.b, at.c) + 0.5) * ch, x = g.x0 + (col + 0.5) * cw; return [V.tx + x * V.s, V.ty + y * V.s]; }, rowInfo, runs, isWS, seqAt: r => seqAt(S.p, r), total: () => total(S.p), detect: () => detectSeq(S.p).then(r => JSON.stringify(r)).catch(e => 'ERR ' + e.message + e.stack) };
 
 /* ================= 編んだ記録 ================= */
 function logSheet() {
@@ -2063,12 +2133,14 @@ function logSheet() {
       (i % 2 === 1 || i === 13 ? '<text x="' + (bx + bw / 2) + '" y="' + (H - 6) + '" text-anchor="middle" class="lg-x">' + (i === 13 ? '今日' : (x.d.getMonth() + 1) + '/' + x.d.getDate()) + '</text>' : '') + '</g>';
   });
   const svg = '<svg class="lg" viewBox="-2 0 ' + (W + 4) + ' ' + H + '" role="img" aria-label="直近14日に編んだ段数"><line x1="0" x2="' + W + '" y1="' + (top + ph + 0.5) + '" y2="' + (top + ph + 0.5) + '" stroke="var(--line)"/>' + bars + '</svg>';
-  const eta = !p.finished && avg && left ? 'このペースなら、あと<b>' + Math.ceil(left / avg) + '</b>日（編む日で数えて）' : p.finished ? '完成しました' : '';
+  const tm = p.time || {}, tSum = Object.values(tm).reduce((a, v) => a + (+v || 0), 0), perRow = sum && tSum >= 60 ? tSum / sum : 0;
+  const eta = !p.finished && avg && left ? 'このペースなら、あと<b>' + Math.ceil(left / avg) + '</b>日（編む日で数えて）' + (perRow ? '、時間にして<b>約' + fmtDur(perRow * left) + '</b>' : '') : p.finished ? '完成しました' : '';
+  const tStats = tSum >= 60 ? '<div class="lg-stats"><div><b>' + fmtDur(tm[dayKey()] || 0) + '</b><span>今日の時間</span></div><div><b>' + fmtDur(tSum) + '</b><span>合計の時間</span></div><div><b>' + (perRow ? fmtDur(perRow) : '—') + '</b><span>1段あたり</span></div></div>' : '';
   const sh = openSheet('<h2>編んだ記録</h2>' +
-    '<div class="lg-stats"><div><b>' + (log[dayKey()] || 0) + '</b><span>今日の段数</span></div><div><b>' + nd + '</b><span>編んだ日数</span></div><div><b>' + (Math.round(avg * 10) / 10) + '</b><span>1日の平均（段）</span></div></div>' +
+    '<div class="lg-stats"><div><b>' + (log[dayKey()] || 0) + '</b><span>今日の段数</span></div><div><b>' + nd + '</b><span>編んだ日数</span></div><div><b>' + (Math.round(avg * 10) / 10) + '</b><span>1日の平均（段）</span></div></div>' + tStats +
     (sum ? svg + '<p class="lg-tip" aria-live="polite">棒をタップすると、その日の段数が出ます</p>' : '<p class="note">まだ記録がありません。「＋1段」で進めると、日ごとに記録されます。</p>') +
     (eta ? '<p class="lg-eta">' + eta + '</p>' : '') +
-    '<p class="note">記録は「＋1段」で進めた段だけを数えます。段を指定して移動したぶんは数えません。</p><div class="rowbtns"><button class="btn pri" data-x>閉じる</button></div>');
+    '<p class="note">記録は「＋1段」で進めた段だけを数えます。段を指定して移動したぶんは数えません。時間は、編む画面を開いていて、最後の操作から10分以内のあいだだけ数えます。</p><div class="rowbtns"><button class="btn pri" data-x>閉じる</button></div>');
   sh.querySelector('[data-x]').onclick = closeSheet;
   const tip = sh.querySelector('.lg-tip');
   sh.querySelectorAll('.lg-b').forEach(g => { const f = () => { sh.querySelectorAll('.lg-b.on').forEach(e => e.classList.remove('on')); g.classList.add('on'); tip.textContent = g.dataset.t; }; g.addEventListener('pointerenter', f); g.addEventListener('click', f); g.addEventListener('focus', f); });
@@ -2165,7 +2237,68 @@ function drawMarks(o, lw) {
     }
   }
 }
+/* ================= 図に書き込む ================= */
+// p.ink = [{ t: 'hl'|'pen', w: 線の太さ（画像の画素）, pts: [[x, y], ...] }]。座標は図の画像の座標
+const INK_MAX = 500;
+const inkStyle = t => t === 'pen' ? '#e03a2a' : 'rgba(255,214,0,.45)';
+function drawInk(x, list) {
+  const p = S.p; if (!p || p.inkHide) return; const L = list || p.ink || []; if (!L.length && !S.inkCur) return;
+  x.save(); x.lineCap = 'round'; x.lineJoin = 'round';
+  for (const st of S.inkCur ? L.concat([S.inkCur]) : L) {
+    if (!st || !st.pts || !st.pts.length) continue;
+    x.strokeStyle = inkStyle(st.t); x.lineWidth = st.w; x.globalCompositeOperation = st.t === 'hl' && !isDark() ? 'multiply' : 'source-over';
+    x.beginPath(); x.moveTo(st.pts[0][0], st.pts[0][1]);
+    if (st.pts.length === 1) x.lineTo(st.pts[0][0] + 0.01, st.pts[0][1]); else for (let i = 1; i < st.pts.length; i++) x.lineTo(st.pts[i][0], st.pts[i][1]);
+    x.stroke();
+  }
+  x.restore();
+}
+const inkPt = (sx, sy) => [Math.round((sx - V.tx) / V.s * 10) / 10, Math.round((sy - V.ty) / V.s * 10) / 10];
+function inkCell() { const p = S.p, g = blkGrid(p, cOf(p.row).b); return Math.max(4, Math.min((g.x1 - g.x0) / g.cols, (g.y1 - g.y0) / g.rows)); }
+function inkSnap() { const h = S.inkHist || (S.inkHist = []); h.push(JSON.stringify(S.p.ink || [])); if (h.length > 30) h.shift(); }
+function inkErase(sx, sy) {
+  const p = S.p, L = p.ink || [], [ix, iy] = inkPt(sx, sy), tol = 14 / V.s;
+  const hit = st => st.pts.some((q, i) => { const a = q, b = st.pts[i + 1] || q, dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy, t = l2 ? clamp(((ix - a[0]) * dx + (iy - a[1]) * dy) / l2, 0, 1) : 0; return Math.hypot(a[0] + t * dx - ix, a[1] + t * dy - iy) <= tol + st.w / 2; });
+  const keep = L.filter(st => !hit(st)); if (keep.length === L.length) return false;
+  if (!S.inkErased) { inkSnap(); S.inkErased = true; } p.ink = keep; return true;
+}
+function inkStart(sx, sy) {
+  if (S.inkTool === 'er') { S.inkErased = false; if (inkErase(sx, sy)) drawChart(); return { t: 'ink', er: true }; }
+  if ((S.p.ink || []).length >= INK_MAX) { toast('書き込みは1作品' + INK_MAX + '本までです。いらない線を消してください。'); return { t: 'ink', er: true, none: true }; }
+  const c = inkCell(), t = S.inkTool === 'pen' ? 'pen' : 'hl';
+  S.inkCur = { t, w: Math.round((t === 'pen' ? Math.max(1.5, c * 0.09) : Math.max(4, c * 0.55)) * 10) / 10, pts: [inkPt(sx, sy)] }; drawChart();
+  return { t: 'ink' };
+}
+function inkMove(G, sx, sy) {
+  if (G.er) { if (!G.none && inkErase(sx, sy)) drawChart(); return; }
+  const st = S.inkCur; if (!st) return; const q = inkPt(sx, sy), l = st.pts[st.pts.length - 1];
+  if (Math.hypot(q[0] - l[0], q[1] - l[1]) * V.s < 3) return; st.pts.push(q); drawChart();
+}
+function inkCancel(G) { S.inkCur = null; G.t = 'none'; drawChart(); }
+function inkEnd(G) {
+  if (G.er) { if (S.inkErased) { save(); inkBarText(); } S.inkErased = false; return; }
+  const st = S.inkCur; S.inkCur = null; if (!st) return;
+  inkSnap(); (S.p.ink = S.p.ink || []).push(st); save(); drawChart(); inkBarText();
+}
+function inkBarText() { const n = (S.p.ink || []).length; $('#ink-n').textContent = n ? n + '本' : ''; $('#ink-undo').disabled = !(S.inkHist || []).length; $('#ink-clear').disabled = !n; }
+function inkTool(t) { S.inkTool = t; document.querySelectorAll('#ink-bar .ink-t').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === t))); }
+function inkMode(on, quiet) {
+  const was = !!S.ink; S.ink = !!on; $('#ink-bar').classList.toggle('hidden', !S.ink); document.body.classList.toggle('inking', S.ink); S.inkCur = null;
+  if (!S.ink) { if (was && !quiet) { if (!S.inkPrevFocus) setFocus(false, true); else renderKnit(); } return; }
+  if (S.mk) markMode(false, true);
+  if (S.p.inkHide) { S.p.inkHide = false; save(); }
+  S.inkHist = []; inkTool(S.inkTool || 'hl');
+  S.inkPrevFocus = !!S.focus; S.focus = true; $('#v-knit').classList.add('focus');
+  requestAnimationFrame(() => { sizeChart(); drawChart(); renderKnit(); inkBarText(); });
+}
+$('#ink-bar').addEventListener('click', e => {
+  const t = e.target.closest('.ink-t'); if (t) { inkTool(t.dataset.tool); return; }
+  if (e.target.closest('#ink-done')) { inkMode(false); return; }
+  if (e.target.closest('#ink-undo')) { const h = S.inkHist || []; if (!h.length) return; S.p.ink = JSON.parse(h.pop()); save(); drawChart(); inkBarText(); return; }
+  if (e.target.closest('#ink-clear')) confirmSheet('書き込みをすべて消しますか？', 'この作品の図に書いた線を、すべて消します。「取り消す」で戻せます。', 'すべて消す', () => { inkSnap(); S.p.ink = []; save(); drawChart(); inkBarText(); }, true);
+});
 function markMode(on, quiet) {
+  if (on && S.ink) inkMode(false, true);
   const was = !!S.mk; S.mk = !!on; const bar = $('#mk-bar'); bar.classList.toggle('hidden', !S.mk); document.body.classList.toggle('marking', S.mk);
   if (!S.mk) {
     if (was && !quiet) { if (!S.mkPrevFocus) setFocus(false, true); else renderKnit(); }

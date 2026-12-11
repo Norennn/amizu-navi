@@ -142,5 +142,9 @@ window.SYM = (() => {
   };
   ALT.ptbl = ALT.ktbl.map(b => BAR + '<g transform="translate(18 24) scale(.64)">' + b + '</g>');
   const svgALT = (k, i) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke="#000" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">' + ALT[k][i] + '</svg>';
+  /* 目数：記号ごとに［使う目数, できる目数］（マス数あたりではなく記号1つあたり）。null は「マス数のまま」 */
+  const ST = { yo: [0, 1], m1r: [0, 1], m1l: [0, 1], m1rp: [0, 1], m1lp: [0, 1], m1: [0, 1], m1p: [0, 1],
+    k2tog: [2, 1], ssk: [2, 1], p2tog: [2, 1], ssp: [2, 1], k3tog: [3, 1], sssk: [3, 1], cdd: [3, 1], p3tog: [3, 1], sssp: [3, 1], cddp: [3, 1] };
+  for (const k in D) { const d = D[k]; if (d.craft !== 'knit') continue; d.st = ST[k] || (d.skip ? [0, 0] : d.dec ? [d.span || 2, 1] : null); }
   return { D, svg, list, ws, EN, svgEN, ALT, svgALT };
 })();
