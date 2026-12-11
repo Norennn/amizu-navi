@@ -513,8 +513,8 @@ async function importFile(file) {
     } catch (e) {
       done(); const nm = (e && e.name) || '', ms = String((e && e.message) || '');
       const why = nm === 'PasswordException' ? 'パスワード付きのPDFは読み込めません。パスワードを外したPDFか、画面の写真で試してください。'
+        : !window.pdfjsLib || e instanceof Event || /worker|fetch|network|failed to load|loading chunk/i.test(ms) ? 'PDFを読む部品を読み込めませんでした。通信状態を確認して、もう一度試してください。'
         : (nm === 'InvalidPDFException' || nm === 'MissingPDFException' || nm === 'UnexpectedResponseException' || /PDF|empty|zero/i.test(ms)) && window.pdfjsLib ? 'このPDFは壊れているか、PDFではないようです。別のファイルで試してください。'
-        : !window.pdfjsLib ? 'PDFを読む部品を読み込めませんでした。通信状態を確認して、もう一度試してください。'
         : 'PDFを読み込めませんでした。別のファイルで試してください。';
       logErr('pdf', e); toast(why, { ms: 6000 });
     }
@@ -1600,7 +1600,7 @@ function stepStitch(d) {
   c.addEventListener('contextmenu', e => e.preventDefault());
 }
 function openKnit() {
-  const p = S.p; show('knit'); $('#k-title').textContent = p.name; S.hist = []; markMode(false, true);
+  const p = S.p; if (p.ready) p.row = clamp(Math.floor(+p.row) || 1, 1, total(p)); show('knit'); $('#k-title').textContent = p.name; S.hist = []; markMode(false, true);
   setFocus(prefGet('amizu-focus') === '1', true);
   // 裏段の記号の帯を図と同じ向きにそろえる（前の作品は1回だけ切り替える）
   if (p.mirrorV !== 2) { const was = p.mirror; p.mirror = false; p.mirrorV = 2; save(); if (was && p.flat && p.kind !== 'round') { const t = () => $('#toast').classList.contains('hidden') ? toast('裏段の記号の帯を、図と同じ向きにしました（メニューで戻せます）', { ms: 5000 }) : setTimeout(t, 800); setTimeout(t, 1500); } }
@@ -2027,7 +2027,7 @@ if (window.AMIZU_PWA) {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(reg => {
       // 更新の知らせ：トーストはほかの知らせで消えることがあるので、作品一覧にも残す
-      const ask = w => { if (!w) return; const go = () => { updAsked = true; w.postMessage('skip'); }; $('#upd-now').onclick = go; $('#upd-bar').classList.remove('hidden'); toast('新しい版があります', { ms: 20000, undoFn: go, label: '更新する' }); };
+      const ask = w => { if (!w) return; const go = () => { updAsked = true; w.postMessage('skip'); const bar = $('#upd-bar'); bar.querySelector('b').textContent = '更新しています…'; $('#upd-now').disabled = true; setTimeout(() => { try { save(true); } catch (e) {} setTimeout(() => location.reload(), 150); }, 4000); }; $('#upd-now').onclick = go; $('#upd-bar').classList.remove('hidden'); toast('新しい版があります', { ms: 20000, undoFn: go, label: '更新する' }); };
       if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
       reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); }); });
       setInterval(() => reg.update().catch(() => {}), 3600000);
