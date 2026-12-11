@@ -26,14 +26,34 @@ function toast(msg, o = {}) {
   if (u) el.querySelector('button').onclick = () => { el.classList.add('hidden'); o.undoFn ? o.undoFn() : undo(); };
   toastT = setTimeout(() => el.classList.add('hidden'), o.ms || (u ? 5000 : 3200));
 }
+let sheetOpener = null;
 function openSheet(html) {
-  const sh = $('#sheet'); sh.innerHTML = html; sh.classList.remove('hidden'); $('#sheet-bg').classList.remove('hidden');
+  const sh = $('#sheet'), ae = document.activeElement;
+  if (!sheetOpener && ae && ae !== document.body && ae !== sh && !sh.contains(ae)) sheetOpener = ae;
+  sh.innerHTML = html; sh.classList.remove('hidden'); $('#sheet-bg').classList.remove('hidden');
   const hd = sh.querySelector('h2');
   if (hd) { hd.id = 'sheet-h'; sh.removeAttribute('aria-label'); sh.setAttribute('aria-labelledby', 'sheet-h'); } else { sh.removeAttribute('aria-labelledby'); sh.setAttribute('aria-label', 'メニュー'); }
-  const f = sh.querySelector('[autofocus]'); if (f) setTimeout(() => f.focus(), 50);
+  // キーボード：開いたら中へフォーカス、閉じたら開いたボタンへ戻す
+  sh.tabIndex = -1;
+  const f = sh.querySelector('[autofocus]'); if (f) setTimeout(() => f.focus(), 50); else sh.focus({ preventScroll: true });
   return sh;
 }
-function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheet-bg').classList.add('hidden'); $('#sheet').innerHTML = ''; }
+function closeSheet() {
+  const sh = $('#sheet'), had = sh.contains(document.activeElement) || document.activeElement === sh;
+  sh.classList.add('hidden'); $('#sheet-bg').classList.add('hidden'); sh.innerHTML = '';
+  const o = sheetOpener; sheetOpener = null;
+  // 次のシートがすぐ開くとき（メニュー→ダイアログ）は戻さない
+  setTimeout(() => { if (!sh.classList.contains('hidden')) { if (o && !sheetOpener) sheetOpener = o; return; } if (had && o && o.isConnected && o.offsetParent !== null) o.focus({ preventScroll: true }); }, 0);
+}
+// シートの中だけで Tab が回るようにする
+document.addEventListener('keydown', e => {
+  const sh = $('#sheet'); if (e.key !== 'Tab' || sh.classList.contains('hidden')) return;
+  const fs = [...sh.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
+  if (!fs.length) { e.preventDefault(); return; }
+  const a = document.activeElement, i = fs.indexOf(a);
+  if (e.shiftKey && (i <= 0)) { e.preventDefault(); fs[fs.length - 1].focus(); }
+  else if (!e.shiftKey && (i === fs.length - 1 || i < 0)) { e.preventDefault(); fs[0].focus(); }
+});
 $('#sheet-bg').onclick = closeSheet;
 function confirmSheet(title, body, okLabel, onOk, danger) {
   const sh = openSheet('<h2></h2><p style="margin:0 0 6px;color:var(--sub)"></p><div class="rowbtns"><button class="btn" data-x>やめる</button><button class="btn pri" data-ok></button></div>');
@@ -83,12 +103,25 @@ function bugInfo() {
   return ['編み図ナビ 不具合の情報', '版: ' + (S.ver || (window.AMIZU_PWA ? 'アプリ版' : 'claude.ai 版')), '端末: ' + navigator.userAgent, '画面: ' + innerWidth + '×' + innerHeight + ' @' + (devicePixelRatio || 1),
     '保存: ' + (Store.persistent ? 'できる' : 'できない'), '直近のエラー: ' + (last ? last.t + ' [' + last.where + '] ' + last.m : 'なし')].join('\n');
 }
+// 進み具合の控え：保存（IndexedDB）は少し遅れて書くので、その間にアプリを閉じても段が戻らないよう、すぐ書ける場所にも残す
+const PENDK = 'amizu-pend';
+function pendWrite(p) { try { localStorage.setItem(PENDK, JSON.stringify({ id: p.id, updated: p.updated, row: p.row, stitch: p.stitch, finished: p.finished, lastKnit: p.lastKnit, log: p.log, ctrs: p.ctrs })); } catch (e) {} }
+async function pendApply() {
+  let q = null; try { q = JSON.parse(localStorage.getItem(PENDK) || 'null'); } catch (e) {}
+  if (!q || !q.id) return;
+  try {
+    const p = await Store.get(q.id);
+    if (p && (p.updated || 0) < q.updated) { for (const k of ['row', 'stitch', 'finished', 'lastKnit', 'log', 'ctrs']) if (q[k] !== undefined) p[k] = q[k]; p.updated = q.updated; await Store.put(p); }
+    localStorage.removeItem(PENDK);
+  } catch (e) {}
+}
 function save(now) {
   const p = S.p; if (!p) return; p.updated = Date.now(); clearTimeout(saveT);
-  const f = () => Store.put(p).catch(() => {});
-  if (now) f(); else saveT = setTimeout(f, 250);
+  const f = () => Store.put(p).then(() => { try { const q = JSON.parse(localStorage.getItem(PENDK) || 'null'); if (q && q.id === p.id && q.updated <= p.updated) localStorage.removeItem(PENDK); } catch (e) {} }).catch(() => {});
+  if (now) f(); else { pendWrite(p); saveT = setTimeout(f, 250); }
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); else if (S.view === 'knit' && S.p && S.p.wake) wake(true); });
+window.addEventListener('pagehide', () => { if (S.p) { pendWrite(S.p); save(true); } });
 function newProject(name, type) {
   return { id: uid(), name, created: Date.now(), updated: Date.now(), lastKnit: 0, src: { type, page: 1 }, enhance: 'none',
     kind: 'knit', flat: true, firstRS: true, rowFrom: 'bottom', mirror: false, mirrorV: 2, grid: null, thr: 0.3, assign: [], groups: [], round: null,
@@ -477,7 +510,14 @@ async function importFile(file) {
     try {
       const pdf = await openPdf(await file.arrayBuffer()); S.src = { file, pdf, name, type: 'pdf' };
       if (pdf.numPages > 1) { done(); showPages(pdf); } else await usePdfPage(1);
-    } catch (e) { done(); toast('PDFを読み込めませんでした。通信状態を確認するか、別のファイルで試してください。', { ms: 5000 }); }
+    } catch (e) {
+      done(); const nm = (e && e.name) || '', ms = String((e && e.message) || '');
+      const why = nm === 'PasswordException' ? 'パスワード付きのPDFは読み込めません。パスワードを外したPDFか、画面の写真で試してください。'
+        : (nm === 'InvalidPDFException' || nm === 'MissingPDFException' || nm === 'UnexpectedResponseException' || /PDF|empty|zero/i.test(ms)) && window.pdfjsLib ? 'このPDFは壊れているか、PDFではないようです。別のファイルで試してください。'
+        : !window.pdfjsLib ? 'PDFを読む部品を読み込めませんでした。通信状態を確認して、もう一度試してください。'
+        : 'PDFを読み込めませんでした。別のファイルで試してください。';
+      logErr('pdf', e); toast(why, { ms: 6000 });
+    }
   } else {
     busy('写真を読み込んでいます…');
     try { const c = await fileToCanvas(file); S.src = { file, name, type: 'image' }; done(); openCorrect(c, true); }
@@ -1973,7 +2013,7 @@ document.addEventListener('click', e => {
   else renderHome();
 });
 
-renderHome();
+pendApply().then(renderHome);
 // 版の表示（アプリ版は、オフライン用に保存した版の名前）
 (async () => { let v = '';
   // 今動いている版を、サービスワーカーに聞く（更新の途中でも、動いている版を出す）
@@ -1983,15 +2023,17 @@ renderHome();
 /* ホーム画面アプリ（PWA）として公開したときだけ動く部分 */
 if (window.AMIZU_PWA) {
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  let updAsked = false;
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(reg => {
-      const ask = w => { if (!w) return; toast('新しい版があります', { ms: 20000, undoFn: () => w.postMessage('skip'), label: '更新する' }); };
+      // 更新の知らせ：トーストはほかの知らせで消えることがあるので、作品一覧にも残す
+      const ask = w => { if (!w) return; const go = () => { updAsked = true; w.postMessage('skip'); }; $('#upd-now').onclick = go; $('#upd-bar').classList.remove('hidden'); toast('新しい版があります', { ms: 20000, undoFn: go, label: '更新する' }); };
       if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
       reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); }); });
       setInterval(() => reg.update().catch(() => {}), 3600000);
     }).catch(() => {});
     // 初めて開いたとき（まだ前の版がないとき）は読み込み直さない。選んだファイルが消えてしまうため
-    let reloaded = false; const hadCtl = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded || !hadCtl) return; reloaded = true; save(true); setTimeout(() => location.reload(), 150); });
+    let reloaded = false; const hadCtl = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded || !(hadCtl || updAsked)) return; reloaded = true; save(true); setTimeout(() => location.reload(), 150); });
   }
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ih = $('#install');
@@ -2068,16 +2110,23 @@ async function importBackup(file, text) {
   try {
     const d = JSON.parse(text !== undefined ? text : await file.text());
     if (!d || d.app !== 'amizu-navi' || !Array.isArray(d.projects)) throw new Error('fmt');
-    const have = new Set(((await Store.list()) || []).map(p => p.id)); let n = 0;
+    const have = new Set(((await Store.list()) || []).map(p => p.id)); let n = 0, bad = 0;
     for (const it of d.projects) {
-      const p = it && it.project; if (!p || typeof p !== 'object' || !p.name) continue;
+      const p = it && it.project; if (!p || typeof p !== 'object' || Array.isArray(p)) { bad++; continue; }
+      // 画像のない作品は開けないので読み込まない。値は安全な範囲にそろえる
+      const hasBase = it.blobs && typeof it.blobs.base === 'string' && it.blobs.base.startsWith('data:image/');
+      if (!hasBase) { bad++; continue; }
+      p.name = String(p.name == null ? '' : p.name).slice(0, 80).trim() || '編み図';
+      const int = (v, lo, d) => { v = Math.floor(Number(v)); return Number.isFinite(v) && v >= lo ? v : d; };
+      p.row = int(p.row, 1, 1); p.stitch = int(p.stitch, 0, 0);
+      const g = p.grid; if (g != null && !(g && int(g.rows, 1, 0) && int(g.cols, 1, 0))) { delete p.grid; p.ready = false; }
       const old = p.id; if (!old || have.has(old)) { p.id = uid(); if (have.has(old)) p.name = p.name + '（読み込み）'; }
       for (const k of ['base', 'orig']) { const u = it.blobs && it.blobs[k]; if (typeof u === 'string' && u.startsWith('data:')) await Store.putBlob(p.id + ':' + k, await (await fetch(u)).blob()); }
       await Store.put(p); have.add(p.id); n++;
     }
     // 覚えた記号もまとめる（同じものは重ねない）
     if (Array.isArray(d.learned) && d.learned.length) { const cur = learnedList(), seen = new Set(cur.map(e => e.c + e.k + e.b)); for (const e of d.learned) if (e && typeof e.b === 'string' && SYM.D[e.k] && !seen.has(e.c + e.k + e.b)) { cur.push(e); seen.add(e.c + e.k + e.b); } prefSet(LEARN_KEY, JSON.stringify(cur.slice(-300))); }
-    done(); await renderHome(); toast(n ? n + '作品を読み込みました' : '読み込める作品がありませんでした', { ms: 4000 });
+    done(); await renderHome(); toast((n ? n + '作品を読み込みました' : '読み込める作品がありませんでした') + (bad ? '（' + bad + '作品は、画像が欠けているか中身が壊れていたため読み込みませんでした）' : ''), { ms: 5000 });
   } catch (e) { done(); toast('このファイルは編み図ナビのバックアップではないようです', { ms: 4500 }); }
 }
 $('#bk-now').onclick = () => $('#b-bkall').click();

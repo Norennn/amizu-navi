@@ -203,7 +203,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .ctr{display:inline-flex;align-items:center;gap:8px;background:var(--ai-2);border-radius:12px;padding:4px 4px 4px 12px;font-size:15px}
 .ctr b{font-family:var(--num)}
 .ctr button{width:40px;height:40px;border-radius:10px;background:rgba(255,255,255,.14);font-size:20px;font-weight:800;color:#fff}
-.go{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:10px;margin-top:2px}
+.go{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:10px;margin-top:2px;position:sticky;bottom:calc(-12px - env(safe-area-inset-bottom));background:var(--ai);padding:6px 0 calc(2px + env(safe-area-inset-bottom));z-index:1}#v-knit.focus .go{position:static;padding:0;background:none}
 .go button{min-height:76px;border-radius:18px;font-weight:800;font-family:var(--num);font-size:22px}
 #b-prev{background:var(--ai-2);color:#fff}
 #b-next{background:var(--tape);color:var(--tape-ink);font-size:28px;box-shadow:0 3px 0 #c9a800}
@@ -355,7 +355,8 @@ body.locked #b-lock{background:var(--tape);color:var(--tape-ink)}
 .field{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:16px;background:var(--paper)}
 textarea.field{min-height:96px;resize:vertical}
 .rowbtns{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
-#toast{position:fixed;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translateX(-50%);background:#14151b;color:#fff;border-radius:14px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:10px;z-index:60;max-width:calc(100vw - 24px);box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:15px}
+#toast{width:max-content;position:fixed;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translateX(-50%);background:#14151b;color:#fff;border-radius:14px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:10px;z-index:60;max-width:calc(100vw - 24px);box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:15px}
+#toast button{white-space:nowrap;flex:none}
 body.marking #toast{top:auto;bottom:calc(110px + env(safe-area-inset-bottom))}
 body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{top:auto;bottom:calc(96px + env(safe-area-inset-bottom))}
 #toast button{min-height:44px;padding:6px 14px;border-radius:10px;background:var(--tape);color:var(--tape-ink);font-weight:800}
@@ -386,6 +387,7 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
   </div>
   <div class="wrap">
     <p class="note" id="savenote">データはこの端末のブラウザにだけ保存されます。ほかの端末とは同期しません。</p>
+    <div class="bknudge hidden" id="upd-bar" role="status"><div><b>新しい版があります</b><p></p><small>更新しても、作品や進み具合はそのまま残ります。</small></div><div class="rowbtns"><button class="btn pri" id="upd-now">更新する</button></div></div>
     <div class="bknudge hidden" id="bk-nudge" role="status"><div><b>バックアップしましょう</b><p></p><small>データはこの端末の中だけにあります。機種変更やアプリの削除で消えないよう、ファイルに残しておくと安心です。</small></div><div class="rowbtns"><button class="btn" id="bk-later">あとで</button><button class="btn pri" id="bk-now">今すぐバックアップ</button></div></div>
     <div id="plist" class="cards"></div>
     <div id="empty" class="empty hidden">
