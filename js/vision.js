@@ -958,7 +958,16 @@ window.Vision = (() => {
     // 交点のまわりで、線の上にインクがどれだけあるか（下に潜る線は交点の近くで途切れる）
     const d0 = Math.max(2, Math.round(W * 0.04)), d1 = Math.max(d0 + 4, Math.round(W * 0.16));
     const side = L => { let n = 0, t = 0; for (let d = d0; d <= d1; d++) for (const sx of [-1, 1]) { const x = Math.round(xi + sx * d), y = Math.round(lineY(L, x)); if (x < 0 || x >= W || y < 0 || y >= H) continue; t++; if (at(x, y) || at(x, y - 1) || at(x, y + 1)) n++; } return t ? n / t : 0; };
-    return { up: side(U), down: side(D) };
+    // どちらの向きにも、途切れずに続くいちばん長い線の長さ（上に重なる線は途切れない）。縦の罫線は数えない
+    const gcol = new Uint8Array(W); for (let x = 0; x < W; x++) { let n = 0; for (let y = 0; y < H; y++) n += b[y * W + x] ? 1 : 0; gcol[x] = n > H * 0.8 ? 1 : 0; }
+    const runOf = dir => { let best = 0;
+      for (const k of [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.25, 1.6, 2, 2.6]) { const sl = H / W * k;
+        for (let o = -W * 3; o <= W * 3; o += 0.5 * K) { const L = { dir, sl, o }; let run = 0, gap = 0;
+          for (let x = 0; x < W; x++) { if (gcol[x]) { if (run) run++; continue; }
+            const y = Math.round(lineY(L, x));
+            if (at(x, y)) { run += 1 + gap; gap = 0; if (run > best) best = run; } else if (run && gap < 2) gap++; else { run = 0; gap = 0; } } } }
+      return best / W; };
+    return { up: side(U), down: side(D), runUp: runOf(1), runDown: runOf(-1) };
   }
   /* ---- 名前の推測（辞書の絵と比べる） ---- */
   function norm(bits) {
@@ -1055,7 +1064,10 @@ window.Vision = (() => {
       group.crossSide = null;
       if (group.p && group.p.w) {
         const t = crossTop(group.p);
+        const ru = t.runUp || 0, rd = t.runDown || 0;
         if (Math.max(t.up, t.down) < 0.45) group.crossSide = cab.includes('knot') ? 'knot' : null;
+        // 線が何本もある交差（2目とび交差など）：途切れない線がはっきり長いほうが上
+        else if (Math.max(ru, rd) > 0.4 && Math.max(ru, rd) >= Math.min(ru, rd) * 1.4) group.crossSide = rd > ru ? 'r' : 'l';
         else if (t.down - t.up >= 0.08) group.crossSide = 'r';
         else if (t.up - t.down >= 0.08) group.crossSide = 'l';
       }
@@ -1086,6 +1098,19 @@ window.Vision = (() => {
     out.d = sc.length ? sc[0][0] : 1; out.m = sc.length > 1 ? sc[1][0] - sc[0][0] : 1;
     return out;
   }
+  /* まとまりの中で、ほかの仲間と形がはっきり違うマス（読み違いの疑い）。戻り値：マスの番号の配列 */
+  function outliers(feats, assign, groups) {
+    const out = [];
+    groups.forEach((G, g) => {
+      if (!G || !G.count || G.blank || G.span || !G.p || G.count < 3) return;
+      const mem = []; assign.forEach((a, i) => { if (a === g && feats[i] && !feats[i].inSpan && !feats[i].blank && feats[i].bits) mem.push(i); });
+      if (mem.length < 3) return;
+      const ds = mem.map(i => [i, dist2(feats[i], G.p)]), sorted = ds.map(d => d[1]).sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+      const lim = Math.max(0.32, med * 3 + 0.12);
+      for (const [i, d] of ds) if (d > lim) out.push(i);
+    });
+    return out;
+  }
   function groupDist(a, b) {
     if (!!a.nocell !== !!b.nocell || (a.span || 0) !== (b.span || 0)) return 1;
     return a.blank || b.blank ? (a.blank && b.blank ? 0 : 1) : dist2(a.p, b.p);
@@ -1103,5 +1128,5 @@ window.Vision = (() => {
     const A = mk(a), B = mk(b); if (Math.max(A.cnt, B.cnt) > 1.8 * Math.min(A.cnt, B.cnt) + 4) return 1;
     return dist2(A, B);
   }
-  return { lineMap, countIn, fitBox, crochetScan, crochetCluster, repair, rectify, sig, sigDist, deskew, skewAngle, crossTop, detectGrid, findCorners, warp, enhance, cellFeatures, cluster, regroup, consistent, templates, guess, groupDist, canvasOf, scaled, otsu, lumOf };
+  return { outliers, dist2, lineMap, countIn, fitBox, crochetScan, crochetCluster, repair, rectify, sig, sigDist, deskew, skewAngle, crossTop, detectGrid, findCorners, warp, enhance, cellFeatures, cluster, regroup, consistent, templates, guess, groupDist, canvasOf, scaled, otsu, lumOf };
 })();
