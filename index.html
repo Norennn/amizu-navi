@@ -84,6 +84,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .hd::after{content:"";width:22px;height:22px;border-radius:50%;background:var(--tape);border:3px solid #22357a;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .loupe{position:fixed;width:150px;height:150px;border-radius:50%;border:3px solid #22357a;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:none;z-index:50;background:#fff;overflow:hidden}
 .recpick{flex-direction:column;padding:10px 16px 12px;gap:8px}.recpick canvas{border-radius:6px;background:#fff;display:block}
+.ovlbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 4px}.ovlbar #s-lowc{font-size:13px;color:#b45400;font-weight:700}
+@media (prefers-color-scheme:dark){.ovlbar #s-lowc{color:#ffb36b}}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
 .hd.edge::after{width:16px;height:16px;border-radius:5px;border-width:2.5px}
 .loupe.snap{border-color:#1f9d55;box-shadow:0 0 0 3px rgba(31,157,85,.35),0 6px 18px rgba(0,0,0,.35)}
@@ -262,6 +264,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .pagerec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
 
 .ver{text-align:center;font-size:12px;color:var(--sub);margin:18px 0 0}
+.uiset{margin:18px 0 4px;text-align:center}.uiset-h{font-size:13px;color:var(--sub);margin-bottom:6px}.uiset .segm{display:inline-flex}#ui-note{font-size:13px;color:var(--sub);margin:6px auto 0;max-width:30em}
+.uirow{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}.qgrid.q4{grid-template-columns:repeat(4,1fr)}
 .bkrow{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:26px 0 8px}
 .bkrow .btn{font-size:14px;padding:10px 16px}
 .lg{width:100%;height:auto;display:block;margin:10px 0 0;overflow:visible}
@@ -358,6 +362,7 @@ details.more{margin-top:10px;border-top:1px solid var(--line)}details.more summa
 .sw{width:50px;height:30px;border-radius:15px;background:var(--line);position:relative;flex:none;transition:background .15s}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
 [aria-checked=true] .sw{background:#22357a}[aria-checked=true] .sw::after{transform:translateX(20px)}
+#sheet.wide{max-width:980px;max-height:94dvh}.chk{overflow:auto;max-height:64dvh;border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:8px}.chk canvas{display:block;cursor:pointer}.chk-tip{font-size:14px;color:var(--sub);margin:4px 0}.chk-low{color:#b45400;font-weight:700}@media (prefers-color-scheme:dark){.chk-low{color:#ffb36b}}
 .symlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
 .symlist button{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:8px;text-align:left;min-height:52px;font-size:14px;line-height:1.3}
 .symlist button.top3{border-color:#22357a;border-width:2px}
@@ -408,6 +413,7 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
     </div>
     <div class="install hidden" id="install"><b>ホーム画面に追加する</b><p></p><button class="btn pri hidden">インストール</button></div>
     <div class="bkrow"><button class="btn" id="b-bkall">すべてバックアップ</button><button class="btn" id="b-bkin">バックアップを読み込む</button></div>
+    <div class="uiset"><div class="uiset-h">表示</div><div class="segm" id="ui-seg" role="group" aria-label="アプリの表示"><button class="seg" data-ui="simple" aria-pressed="true">かんたん</button><button class="seg" data-ui="full" aria-pressed="false">くわしく</button></div><p id="ui-note"></p></div>
     <p class="ver" id="ver"></p>
   </div>
 </section>
@@ -454,7 +460,7 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
     <button class="ib lockable" id="b-menu" aria-label="メニュー"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
   </header>
   <div class="kbody">
-    <div class="chart lockable" id="chart"><div class="tipcard hidden" id="k-tip" role="note"><b>使い方</b><ul><li><b>＋1段</b>で次の段へ。まちがえたら <b>−1段</b></li><li>図をタップすると、その段へ移動できます</li><li>右上の <b>…</b> から、読み上げ・メモ・書き込みなど</li></ul><button class="btn" id="k-tip-ok">わかった</button></div><canvas id="k-cv"></canvas><canvas id="k-ov"></canvas>
+    <div class="chart lockable" id="chart"><div class="tipcard hidden" id="k-tip" role="note"><b>使い方</b><ul><li><b>＋1段</b>で次の段へ。まちがえたら <b>−1段</b></li><li>図をタップすると、その段へ移動できます</li><li>右上の <b>…</b> から、読み上げ・メモなど。マーカーや書き込みは「くわしいモード」で出ます</li></ul><button class="btn" id="k-tip-ok">わかった</button></div><canvas id="k-cv"></canvas><canvas id="k-ov"></canvas>
       <div class="mkbar hidden" id="mk-bar" role="toolbar" aria-label="マーカーを置く"><div class="mk-t"><b>マーカーを置く</b><span>目と目の境目をタップして、置く・外す</span><small id="mk-n"></small></div><div class="mk-btns"><button class="btn" id="mk-auto">模様の区切りに自動で</button><button class="btn" id="mk-num">数で指定</button><button class="btn" id="mk-clear">すべて外す</button><button class="btn pri" id="mk-done">完了</button></div></div><div class="fchips"><button class="memochip hidden" id="k-memochip" aria-label="この段のメモを開く"><b>メモ</b><span></span></button><button class="stchip hidden" id="k-stchip" aria-live="polite"></button><div class="repchip hidden" id="k-repchip" aria-live="polite"></div></div><div class="zoom"><button id="z-in" aria-label="拡大">＋</button><button id="z-out" aria-label="縮小">−</button><button id="z-fit" aria-label="今の段に合わせる" title="今の段に合わせる"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 5h16M4 19h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="2.5" y="9" width="19" height="6" rx="1.5" fill="#ffd600" stroke="#c9a800" stroke-width="1.2"/></svg></button><button id="z-focus" aria-label="図を大きく表示する" aria-pressed="false" style="font-size:22px">⤢</button></div>
       <div class="mkbar inkbar hidden" id="ink-bar" role="toolbar" aria-label="図に書き込む"><div class="mk-t"><b>図に書き込む</b><span>1本指で書く・2本指で拡大と移動</span><small id="ink-n"></small></div><div class="mk-btns"><button class="btn ink-t" data-tool="hl" aria-pressed="true"><i class="ink-sw hl"></i>蛍光ペン</button><button class="btn ink-t" data-tool="pen" aria-pressed="false"><i class="ink-sw pen"></i>赤ペン</button><button class="btn ink-t" data-tool="er" aria-pressed="false">消しゴム</button><button class="btn" id="ink-undo">取り消す</button><button class="btn" id="ink-clear">すべて消す</button><button class="btn pri" id="ink-done">完了</button></div></div>
     </div>
