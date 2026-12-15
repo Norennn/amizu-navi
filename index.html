@@ -67,6 +67,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .ring{flex:none}
 .card .open{position:absolute;inset:0;z-index:1}
 .card .more{position:relative;z-index:2;margin-left:auto}
+@media (max-width:599px){.cards{gap:10px;margin-top:16px}.card{flex-direction:row;align-items:stretch}.card .thumb{width:92px;aspect-ratio:auto;min-height:76px;border-right:1px solid var(--line);flex:none}.card .meta{flex:1;min-width:0;padding:10px 4px 10px 12px}}
+#v-home.has .lead{display:none}.card .today{white-space:nowrap}
 .empty{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:22px}
 .empty figure{margin:0;background:var(--soft);border-radius:var(--r);padding:16px}
 .empty svg{width:100%;height:auto;display:block}
@@ -81,6 +83,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .hd{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;touch-action:none;display:grid;place-items:center;z-index:3}
 .hd::after{content:"";width:22px;height:22px;border-radius:50%;background:var(--tape);border:3px solid #22357a;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .loupe{position:fixed;width:150px;height:150px;border-radius:50%;border:3px solid #22357a;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:none;z-index:50;background:#fff;overflow:hidden}
+.recpick{flex-direction:column;padding:10px 16px 12px;gap:8px}.recpick canvas{border-radius:6px;background:#fff;display:block}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
 .hd.edge::after{width:16px;height:16px;border-radius:5px;border-width:2.5px}
 .loupe.snap{border-color:#1f9d55;box-shadow:0 0 0 3px rgba(31,157,85,.35),0 6px 18px rgba(0,0,0,.35)}
@@ -93,7 +96,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .adj{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.16)}:root:not([data-theme=light]) .adj-st.ok{color:#5fd39a}}
 
 .seg{display:inline-flex;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:4px;gap:4px}
-.seg button{min-height:40px;padding:6px 14px;border-radius:10px;font-weight:700;color:var(--sub)}
+.seg button{min-height:44px;padding:6px 14px;border-radius:10px;font-weight:700;color:var(--sub)}
 .seg button[aria-pressed=true]{background:var(--ai);color:var(--on-ai)}
 .tip{font-size:14px;color:var(--sub);background:var(--soft);border-radius:12px;padding:10px 14px;margin:10px 0}
 .pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px}
@@ -130,7 +133,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .grp .nm.guess{color:var(--sub)}
 .grp .ws{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .grp .ws img{width:22px;height:22px;background:#fff;border-radius:4px;border:1px solid var(--line)}
-.grp .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.grp .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.grp>.acts{grid-column:1/-1;margin-top:0}.grp>.acts [data-see]{margin-left:auto}
 .grp .acts .btn{min-height:40px;padding:6px 12px;font-size:14px}
 .slider{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--sub);flex-wrap:wrap}
 .slider input{flex:1;min-width:140px;accent-color:#22357a}
@@ -170,7 +173,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .runs span{padding:1px 4px;border-radius:6px}
 .runs span.now{background:var(--tape);color:var(--tape-ink)}
 .runs .sep{color:var(--on-ai-sub);padding:0}
-.warn{display:flex;flex-direction:column;gap:6px}
+.warn{display:flex;flex-direction:column;gap:6px}.warn.brief:not(.open){cursor:pointer;min-height:44px;box-sizing:border-box}.warn.brief:not(.open) div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;padding-left:36px;position:relative}.warn.brief:not(.open) div::before{position:absolute;left:10px;top:9px}
+.tipcard{position:absolute;left:10px;right:64px;bottom:10px;z-index:3;background:var(--tape);color:var(--tape-ink);border-radius:14px;padding:10px 12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.25)}.tipcard.hidden{display:none}.tipcard ul{margin:4px 0 6px;padding-left:18px}.tipcard li{margin:2px 0}.tipcard .btn{min-height:44px;background:#fff;color:#1d1d1f}
 .warn div{background:rgba(255,255,255,.1);border-radius:10px;padding:8px 12px;font-size:14px;display:flex;gap:8px}
 .warn div::before{content:"!";flex:none;width:20px;height:20px;border-radius:50%;background:var(--coral);color:var(--coral-ink);font-weight:800;display:grid;place-items:center;font-size:13px}
 .rep{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;background:rgba(255,255,255,.1);border-radius:12px;padding:7px 12px;font-size:15px;color:var(--on-ai-sub)}
@@ -214,7 +218,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 
 /* 設定：かんたん／くわしく */
 .segm{display:flex;background:var(--soft);border-radius:12px;padding:4px;margin:4px 0 6px;gap:4px}
-.segm button{flex:1;min-height:42px;border:0;border-radius:9px;background:transparent;font:inherit;font-weight:700;color:var(--sub);cursor:pointer}
+.segm button{flex:1;min-height:44px;border:0;border-radius:9px;background:transparent;font:inherit;font-weight:700;color:var(--sub);cursor:pointer}
 .segm button[aria-pressed="true"]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(20,30,70,.18)}
 .stabs{position:sticky;top:0;z-index:6;display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:8px 16px;background:var(--paper);border-bottom:1px solid var(--line)}
 .stabs::-webkit-scrollbar{display:none}
@@ -244,7 +248,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 #setup.m-detail #s-allbar{display:flex!important}
 #setup.m-simple .grp.wide{grid-template-columns:auto minmax(0,1fr)}
 #setup.m-simple .grp canvas{width:auto;height:auto;max-width:96px;max-height:48px}
-#setup.m-simple .grp .acts{margin-top:4px}#setup.m-simple .grp .acts .btn{min-height:38px}
+#setup.m-simple .grp .acts{margin-top:4px}#setup.m-simple .grp .acts .btn{min-height:44px}#setup.m-simple .grp .acts{gap:4px}#setup.m-simple .grp .acts .btn{padding:6px 10px}#setup.m-simple .grp .acts .btn.ghost{padding:6px 4px}
 #setup.m-simple .grp.blankq{grid-template-columns:auto minmax(0,1fr)}
 .fewsym{margin-top:10px;border:1.5px dashed var(--line);border-radius:14px;padding:0 12px}
 .fewsym summary{min-height:52px;display:flex;flex-direction:column;justify-content:center;font-weight:700;cursor:pointer}
@@ -271,7 +275,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .mkbar{position:absolute;left:8px;right:64px;top:8px;z-index:3;background:var(--paper);color:var(--ink);border:2px solid #14a37f;border-radius:16px;padding:10px 12px;box-shadow:0 4px 16px rgba(0,0,0,.2)}
 .mkbar.hidden{display:none}
 .mk-t{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:8px}.mk-t b{font-size:16px}.mk-t span{font-size:13px;color:var(--sub)}.mk-t small{font-weight:700;font-size:13px}
-.mk-btns{display:flex;flex-wrap:wrap;gap:6px}.mk-btns .btn{font-size:13px;padding:8px 12px;min-height:38px}
+.mk-btns{display:flex;flex-wrap:wrap;gap:6px}.mk-btns .btn{font-size:13px;padding:8px 12px;min-height:44px}
 body.marking .fchips,body.inking .fchips{display:none!important}
 .inkbar{border-color:#e0a800}.inkbar .mk-t b{color:light-dark(#8a6400,#ffd34d)}.ink-t[aria-pressed=true]{background:var(--tape);color:var(--tape-ink);border-color:#c9a800}.ink-sw{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:6px;vertical-align:-2px}.ink-sw.hl{background:rgba(255,214,0,.8)}.ink-sw.pen{background:#e03a2a}
 body.inking #chart{touch-action:none;cursor:crosshair}
@@ -280,6 +284,7 @@ body.inking #chart{touch-action:none;cursor:crosshair}
 .mk-opt{display:flex;align-items:center;gap:8px;margin:12px 0;font-size:15px;flex-wrap:wrap}
 .mk-opt .field{width:auto;margin:0}.mk-num{width:80px!important}.mk-list{width:140px!important}
 .mk-t b{color:light-dark(#0f7d61,#4fd6b0)}
+.cont{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--ai);color:var(--on-ai);border-radius:18px;padding:14px 18px;margin:0 0 16px;min-height:72px;box-shadow:0 3px 0 rgba(0,0,0,.18)}.cont.hidden{display:none}.cont-i{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:50%;background:var(--tape);color:var(--tape-ink);font-size:18px;flex:none}.cont-t{display:flex;flex-direction:column;min-width:0}.cont-l{font-size:13px;opacity:.8;font-weight:700}.cont b{font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cont small{font-size:14px;opacity:.85}
 .bknudge{background:var(--tape);color:var(--tape-ink);border-radius:16px;padding:14px 16px;margin:0 0 16px}.bknudge.hidden{display:none}
 .bknudge b{font-size:16px}.bknudge p{margin:4px 0 2px;font-weight:700}.bknudge small{font-size:13px;opacity:.85}.bknudge .rowbtns{margin-top:10px}
 #v-knit.focus .stchip{flex-wrap:wrap;cursor:pointer;text-align:left;max-width:100%}
@@ -326,7 +331,7 @@ body.locked #b-lock{background:var(--tape);color:var(--tape-ink)}
   .panel{width:min(380px,46vw);max-height:none;border-radius:0;margin:0;overflow-y:auto;justify-content:flex-start;padding-top:10px;gap:8px}
   .go{margin-top:auto;position:sticky;bottom:calc(-12px - env(safe-area-inset-bottom));background:var(--ai);padding:8px 0 calc(4px + env(safe-area-inset-bottom));z-index:1}.go button{min-height:54px;font-size:19px}
   #v-knit.focus .go{position:static;padding:0;background:none}
-  .zoom{right:max(8px,env(safe-area-inset-right));top:8px;gap:4px}.zoom button{width:38px;height:38px;font-size:17px}
+  .zoom{right:max(8px,env(safe-area-inset-right));top:8px;gap:4px}.zoom button{width:44px;height:44px;font-size:17px}
   #v-knit.focus .kbody{flex-direction:row}
   #v-knit.focus .panel{width:min(230px,34vw);flex-direction:column;align-items:stretch;border-radius:0;padding:10px max(10px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) 10px}
   #v-knit.focus .rowline{justify-content:space-between}
@@ -335,7 +340,7 @@ body.locked #b-lock{background:var(--tape);color:var(--tape-ink)}
   #v-knit.focus .go button:last-child{flex:2.2}
   #v-knit.focus .fchips{left:max(10px,env(safe-area-inset-left));bottom:12px}
   .mkbar{top:6px;right:54px;padding:8px 10px}.mk-t{margin-bottom:6px}.mk-t span{display:none}
-  .mk-btns .btn{min-height:34px;padding:6px 10px}
+  .mk-btns .btn{min-height:44px;padding:6px 10px}
 }
 
 /* シート・トースト */
@@ -343,6 +348,8 @@ body.locked #b-lock{background:var(--tape);color:var(--tape-ink)}
 #sheet{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:620px;max-height:86dvh;overflow:auto;background:var(--paper);border-radius:22px 22px 0 0;z-index:41;padding:10px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
 #sheet::before{content:"";display:block;width:44px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 10px}
 #sheet h2{margin:4px 0 10px;font-size:19px}
+.qgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 6px}.qt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:72px;border-radius:14px;background:var(--soft);color:var(--ink);font-weight:700;font-size:14px;border:2px solid transparent}.qt[aria-checked=true]{background:var(--tape);color:var(--tape-ink);border-color:#c9a800}
+details.more{margin-top:10px;border-top:1px solid var(--line)}details.more summary{list-style:none;cursor:pointer;min-height:52px;display:flex;align-items:center;justify-content:space-between;font-weight:700;padding:0 6px}details.more summary::-webkit-details-marker{display:none}details.more summary::after{content:'›';font-size:22px;transition:transform .15s;color:var(--sub)}details.more[open] summary::after{transform:rotate(90deg)}
 .mh{font-size:12px;font-weight:800;color:var(--sub);letter-spacing:.04em;padding:18px 6px 4px}.mh:first-of-type{padding-top:4px}
 .mi{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
 .mi:last-child{border-bottom:0}
@@ -392,6 +399,7 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
     <p class="note" id="savenote">データはこの端末のブラウザにだけ保存されます。ほかの端末とは同期しません。</p>
     <div class="bknudge hidden" id="upd-bar" role="status"><div><b>新しい版があります</b><p></p><small>更新しても、作品や進み具合はそのまま残ります。</small></div><div class="rowbtns"><button class="btn pri" id="upd-now">更新する</button></div></div>
     <div class="bknudge hidden" id="bk-nudge" role="status"><div><b>バックアップしましょう</b><p></p><small>データはこの端末の中だけにあります。機種変更やアプリの削除で消えないよう、ファイルに残しておくと安心です。</small></div><div class="rowbtns"><button class="btn" id="bk-later">あとで</button><button class="btn pri" id="bk-now">今すぐバックアップ</button></div></div>
+    <button class="cont hidden" id="cont"><span class="cont-i" aria-hidden="true">▶</span><span class="cont-t"><span class="cont-l">続きを編む</span><b></b><small></small></span></button>
     <div id="plist" class="cards"></div>
     <div id="empty" class="empty hidden">
       <figure><svg viewBox="0 0 120 80" aria-hidden="true"><rect x="22" y="6" width="56" height="70" rx="4" fill="#fff" stroke="#22357a" stroke-width="2.5"/><g stroke="#b9c0d8" stroke-width="1.2"><path d="M30 22H70M30 30H70M30 38H70M30 46H70M30 54H70M30 62H70M38 22V62M46 22V62M54 22V62M62 22V62"/></g><rect x="66" y="40" width="40" height="30" rx="5" fill="#22357a"/><circle cx="86" cy="55" r="8" fill="#ffe14d"/></svg><figcaption><b>1</b>編み図のPDFか写真を選びます</figcaption></figure>
@@ -446,8 +454,8 @@ body:has(#v-setup:not(.hidden)) #toast,body:has(#v-pages:not(.hidden)) #toast{to
     <button class="ib lockable" id="b-menu" aria-label="メニュー"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
   </header>
   <div class="kbody">
-    <div class="chart lockable" id="chart"><canvas id="k-cv"></canvas><canvas id="k-ov"></canvas>
-      <div class="mkbar hidden" id="mk-bar" role="toolbar" aria-label="マーカーを置く"><div class="mk-t"><b>マーカーを置く</b><span>目と目の境目をタップして、置く・外す</span><small id="mk-n"></small></div><div class="mk-btns"><button class="btn" id="mk-auto">模様の区切りに自動で</button><button class="btn" id="mk-num">数で指定</button><button class="btn" id="mk-clear">すべて外す</button><button class="btn pri" id="mk-done">完了</button></div></div><div class="fchips"><button class="memochip hidden" id="k-memochip" aria-label="この段のメモを開く"><b>メモ</b><span></span></button><button class="stchip hidden" id="k-stchip" aria-live="polite"></button><div class="repchip hidden" id="k-repchip" aria-live="polite"></div></div><div class="zoom"><button id="z-in" aria-label="拡大">＋</button><button id="z-out" aria-label="縮小">−</button><button id="z-fit" aria-label="今の段に合わせる" style="font-size:14px">段</button><button id="z-focus" aria-label="図を大きく表示する" aria-pressed="false" style="font-size:22px">⤢</button></div>
+    <div class="chart lockable" id="chart"><div class="tipcard hidden" id="k-tip" role="note"><b>使い方</b><ul><li><b>＋1段</b>で次の段へ。まちがえたら <b>−1段</b></li><li>図をタップすると、その段へ移動できます</li><li>右上の <b>…</b> から、読み上げ・メモ・書き込みなど</li></ul><button class="btn" id="k-tip-ok">わかった</button></div><canvas id="k-cv"></canvas><canvas id="k-ov"></canvas>
+      <div class="mkbar hidden" id="mk-bar" role="toolbar" aria-label="マーカーを置く"><div class="mk-t"><b>マーカーを置く</b><span>目と目の境目をタップして、置く・外す</span><small id="mk-n"></small></div><div class="mk-btns"><button class="btn" id="mk-auto">模様の区切りに自動で</button><button class="btn" id="mk-num">数で指定</button><button class="btn" id="mk-clear">すべて外す</button><button class="btn pri" id="mk-done">完了</button></div></div><div class="fchips"><button class="memochip hidden" id="k-memochip" aria-label="この段のメモを開く"><b>メモ</b><span></span></button><button class="stchip hidden" id="k-stchip" aria-live="polite"></button><div class="repchip hidden" id="k-repchip" aria-live="polite"></div></div><div class="zoom"><button id="z-in" aria-label="拡大">＋</button><button id="z-out" aria-label="縮小">−</button><button id="z-fit" aria-label="今の段に合わせる" title="今の段に合わせる"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 5h16M4 19h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="2.5" y="9" width="19" height="6" rx="1.5" fill="#ffd600" stroke="#c9a800" stroke-width="1.2"/></svg></button><button id="z-focus" aria-label="図を大きく表示する" aria-pressed="false" style="font-size:22px">⤢</button></div>
       <div class="mkbar inkbar hidden" id="ink-bar" role="toolbar" aria-label="図に書き込む"><div class="mk-t"><b>図に書き込む</b><span>1本指で書く・2本指で拡大と移動</span><small id="ink-n"></small></div><div class="mk-btns"><button class="btn ink-t" data-tool="hl" aria-pressed="true"><i class="ink-sw hl"></i>蛍光ペン</button><button class="btn ink-t" data-tool="pen" aria-pressed="false"><i class="ink-sw pen"></i>赤ペン</button><button class="btn ink-t" data-tool="er" aria-pressed="false">消しゴム</button><button class="btn" id="ink-undo">取り消す</button><button class="btn" id="ink-clear">すべて消す</button><button class="btn pri" id="ink-done">完了</button></div></div>
     </div>
     <div class="panel">
